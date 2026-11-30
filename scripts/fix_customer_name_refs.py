@@ -66,6 +66,11 @@ async def _invalidate_caches() -> None:
 
 
 async def _main(old_name: str, new_name: str, apply: bool) -> int:
+    from _prod_write_guard import describe_target_db
+
+    # 无论 dry-run 还是 --apply 都先把目标库打出来：写错库比写错行更难发现。
+    print(f'目标库：{describe_target_db()}')
+
     await ensure_engine_for_current_loop()
     async with require_async_session_local()() as session:
         if not await _check_customer(session, old_name, new_name):
@@ -79,7 +84,10 @@ async def _main(old_name: str, new_name: str, apply: bool) -> int:
 
         if not plan:
             print(f"\n没有残留旧名「{old_name}」的行，无需订正。")
-            await _invalidate_caches()
+            # 只在真正写库后清缓存：dry-run 必须零副作用（否则「先跑一遍看看」
+            # 会清掉生产库存/订单/报表缓存，造成首屏回源风暴）。
+            if apply:
+                await _invalidate_caches()
             return 0
 
         total = sum(cnt for _, cnt in plan)
@@ -99,9 +107,21 @@ async def _main(old_name: str, new_name: str, apply: bool) -> int:
         )
 
         updated = await rename_customer_references(session, old_name, new_name)
+        # 计账对帐：plan 是写前 COUNT，updated 是实际 rowcount。并发改名/新写入
+        # 造成的偏差必须暴露出来，不能被一句「已写库」盖掉。
+        expected = dict(plan)
+        if updated != expected:
+            await session.rollback()
+            print('\n[失败] 实际更新行数与写前统计不一致，已回滚（未提交）：')
+            for label in sorted(set(expected) | set(updated)):
+                print(f'  - {label}: plan={expected.get(label, 0)} actual={updated.get(label, 0)}')
+            return 1
+
         await session.commit()
         print(f'\n已写库：{updated}')
         await _invalidate_caches()
+        print('回滚命令（如订正有误）：')
+        print(f'  python scripts/fix_customer_name_refs.py --old "{new_name}" --new "{old_name}" --apply')
         return 0
 
 

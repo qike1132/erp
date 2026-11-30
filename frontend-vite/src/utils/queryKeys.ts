@@ -49,3 +49,21 @@ export function invalidateOrderDerivedQueries(client: QueryClient): void {
     client.invalidateQueries({ queryKey: [key] })
   }
 }
+
+/**
+ * 客户**改名**后需要失效的查询键。
+ *
+ * 改名会级联改写订单/备货/出货等冗余客户名（后端 customer_rename），所以除了订单
+ * 派生域，还要一并失效：
+ * - `customer-active-names`：生产录入/批次白名单/出货计划的下拉，staleTime 5 分钟，
+ *   不失效会让用户选到旧名并把旧字符串重新写回冗余列；
+ * - `pp-agg` / `pp-monthly` / `pp-summary`：采购计划聚合里带 customer_name。
+ *
+ * 集中在此避免各调用点手写清单漂移（历史上两起跨页不同步都源于清单漏键）。
+ */
+export function invalidateCustomerRenameQueries(client: QueryClient): void {
+  invalidateOrderDerivedQueries(client)
+  for (const key of ['customer-active-names', 'pp-agg', 'pp-monthly', 'pp-summary']) {
+    client.invalidateQueries({ queryKey: [key] })
+  }
+}

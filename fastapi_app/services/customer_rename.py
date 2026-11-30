@@ -29,6 +29,7 @@ from fastapi_app.shared_models import (
     PurchasePlan,
     ShipmentRecord,
     StagingOrder,
+    StagingPurchasePlan,
     StagingStockIn,
     StagingStockOut,
     StockIn,
@@ -59,6 +60,10 @@ CUSTOMER_NAME_REF_COLUMNS: tuple[tuple[type, str], ...] = (
     (StagingOrder, 'customer'),
     (StagingStockIn, 'customer'),
     (StagingStockOut, 'customer'),
+    # 暂存采购计划按客户名做白名单校验（purchase_plan_staging 里
+    # `record.customer_name not in customer_map` 直接判「客户不存在」），
+    # 漏改会让已上传未确认的批次整批校验失败。
+    (StagingPurchasePlan, 'customer_name'),
 )
 
 
@@ -81,7 +86,7 @@ async def rename_customer_references(db: AsyncSession, old_name: str, new_name: 
             update(model)
             .where(column == old_name)
             .values({column_name: new_name})
-            # batch-loop: 迭代的是固定 17 列的清单，每张表一条 UPDATE（跨表无法合并成
+            # batch-loop: 迭代的是固定 18 列的清单，每张表一条 UPDATE（跨表无法合并成
             # 单条 SQL），语句数不随数据行数增长，不是 N+1。
             .execution_options(synchronize_session=False)
         )

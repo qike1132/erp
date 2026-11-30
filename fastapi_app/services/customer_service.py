@@ -269,6 +269,9 @@ async def _invalidate_stock_caches() -> None:
     ``customers:*`` chips），只清客户自身缓存会继续返回旧名。
     """
     await cache_mgr.invalidate_stock_and_order()
+    # 采购计划缓存（pp:monthly/summary/agg）不在 invalidate_stock_and_order 的模式集里，
+    # 而级联会改写 purchase_plans.customer_name —— 漏清会让采购计划页继续渲染旧客户名。
+    await cache_mgr.invalidate(InvalidationStrategy.PATTERN, 'pp:*')
 
 
 def _schedule_stock_cache_invalidation(db: AsyncSession) -> None:

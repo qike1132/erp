@@ -11,6 +11,36 @@ from fastapi_app.services.customer_rename import (
 OLD = '深圳市束光文化科技有限公司'
 NEW = '哈小浪'
 
+# 独立硬编码的期望清单：**不能**由 CUSTOMER_NAME_REF_COLUMNS 自身派生，否则漏登记
+# 一项时期望值跟着少一项，测试恒绿（2026-11-30 评审实害：staging_purchase_plan 漏登记
+# 时全绿）。新增带客户名冗余列的表时，这里和 customer_rename.py 必须同步出现。
+EXPECTED_LABELS = frozenset({
+    'order.customer',
+    'stock_in.customer',
+    'stock_out.customer',
+    'stock_return.customer',
+    'daily_production_record.customer_name',
+    'packaging_record.customer',
+    'production_plan.customer_name',
+    'case_movement.customer',
+    'inventory_log.customer',
+    'outsource_shipment.customer',
+    'purchase_order.customer_name',
+    'purchase_order_item.customer_name',
+    'purchase_plans.customer_name',
+    'shipment_records.customer_name',
+    'staging_order.customer',
+    'staging_stock_in.customer',
+    'staging_stock_out.customer',
+    'staging_purchase_plan.customer_name',
+})
+
+# 审计/快照语义的列：**故意不改**，误加进清单会破坏历史记录。
+EXCLUDED_LABELS = frozenset({
+    'customer_access_log.customer_name',
+    'finished_stock_remark.customer_name',
+})
+
 
 class TestCustomerRenameReferences:
     def test_stock_row_sources_are_registered(self):
@@ -22,6 +52,12 @@ class TestCustomerRenameReferences:
             'order.customer',
             'daily_production_record.customer_name',
         } <= labels
+
+    def test_registered_columns_match_independent_expected_set(self):
+        """清单必须与硬编码期望集**完全一致**（漏表和多表都要变红）。"""
+        labels = {f'{model.__tablename__}.{column}' for model, column in CUSTOMER_NAME_REF_COLUMNS}
+        assert labels == EXPECTED_LABELS
+        assert not (labels & EXCLUDED_LABELS), f'审计/快照列不应被级联：{labels & EXCLUDED_LABELS}'
 
     @pytest.mark.asyncio
     async def test_updates_every_registered_column(self):
@@ -55,7 +91,7 @@ class TestCustomerRenameReferences:
         updated = await rename_customer_references(db, OLD, NEW)
 
         assert updated['stock_in.customer'] == 3
-        assert set(updated) == {f'{m.__tablename__}.{c}' for m, c in CUSTOMER_NAME_REF_COLUMNS}
+        assert set(updated) == EXPECTED_LABELS
 
 
 class TestUpdateCustomerCascade:
