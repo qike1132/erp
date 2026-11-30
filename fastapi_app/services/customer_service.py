@@ -123,12 +123,16 @@ async def update_customer(db: AsyncSession, customer_id: int, name: str | None, 
     if not customer:
         raise ValueError("客户不存在")
 
+    old_name = customer.name
+    renamed_to: str | None = None
     if name is not None:
         result = await db.execute(
             select(Customer).where(Customer.name == name, Customer.id != customer_id)
         )
         if result.scalar_one_or_none():
             raise ValueError("客户名称已存在")
+        if name != old_name:
+            renamed_to = name
         customer.name = name
 
     if contact is not None:
@@ -143,6 +147,19 @@ async def update_customer(db: AsyncSession, customer_id: int, name: str | None, 
         customer.status = status
 
     await db.flush()
+
+    # 改名级联（2026-11-30 报障）：订单/备货/出货/生产等表把客户名存成冗余字符串，
+    # 只改 customer.name 会让 /stock 的客户列、报表筛选、采购单继续显示旧名。
+    # 同一事务内改写，失败随改名一起回滚。
+    if renamed_to is not None:
+        from fastapi_app.services.customer_rename import rename_customer_references
+
+        updated = await rename_customer_references(db, old_name, renamed_to)
+        if updated:
+            logger.info('客户改名级联：%s → %s，更新 %s', old_name, renamed_to, updated)
+        await _invalidate_stock_caches()
+        _schedule_stock_cache_invalidation(db)
+
     await db.refresh(customer)
     await _invalidate_customer_cache()
     _schedule_customer_cache_invalidation(db)
@@ -242,6 +259,21 @@ async def delete_customer(db: AsyncSession, customer_id: int) -> None:
 async def _invalidate_customer_cache():
     """清除客户名称缓存"""
     await cache_mgr.invalidate(InvalidationStrategy.KEYS, [_ACTIVE_CUSTOMER_CACHE_KEY])
+
+
+async def _invalidate_stock_caches() -> None:
+    """失效库存/订单派生缓存。
+
+    客户改名会改变 ``/stock`` 客户列、报表、采购/贝莱/外包列表里的展示名，
+    而这些查询都走缓存（``inventory:*`` 120s、``orders:*``、``reports:*``、
+    ``customers:*`` chips），只清客户自身缓存会继续返回旧名。
+    """
+    await cache_mgr.invalidate_stock_and_order()
+
+
+def _schedule_stock_cache_invalidation(db: AsyncSession) -> None:
+    """提交后再失效一次，避免并发读在修改提交前把旧名回填缓存。"""
+    schedule_post_commit_invalidation(db, _invalidate_stock_caches)
 
 
 def _schedule_customer_cache_invalidation(db: AsyncSession) -> None:

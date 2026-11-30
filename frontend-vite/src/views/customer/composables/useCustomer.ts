@@ -11,6 +11,7 @@ import { customerApi } from '@/api'
 import { useApiMutation } from '@/composables/useApiMutation'
 import { useDebouncedSearch } from '@/composables/useDebouncedSearch'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
+import { invalidateOrderDerivedQueries } from '@/utils/queryKeys'
 import type { Customer } from '@/types'
 import { PHONE_RE, PHONE_INVALID_MSG } from '@/utils/validators' // L-16（2026-11-21 审计）：手机号正则提为共享常量，删除与 useSupplier 的重复
 
@@ -96,6 +97,10 @@ export function useCustomer() {
 
   const editMutation = useApiMutation((data: CustomerFormData) => customerApi.update(data.id, data), {
     invalidateKeys: ['customers-list'],
+    // 客户改名会改变 /stock 客户列、报表、订单/采购/贝莱/外包列表里的展示名（后端
+    // 已级联改写冗余列）；这些 query 被 sessionStorage 持久化，不失效就会直接命中
+    // 旧快照、连请求都不发（2026-11-30 报障：改名后 /stock 仍显示旧客户名）。
+    invalidate: invalidateOrderDerivedQueries,
     successMsg: '修改已保存',
   })
 
