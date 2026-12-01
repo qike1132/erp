@@ -243,10 +243,18 @@ erp-redis-broker` 的唯一依赖方就是它）。SCM 拒停合法，代码却�
 **反向的坑**：不是所有缺失都要补。`email-validator`、`passlib`、`pydantic-extra-types` 也不在，
 但全仓零 import（历史传递依赖，lock 未显式声明）——补回来只是制造新的无主依赖。补之前先 grep 调用方。
 
-**未定的部分**：删除发生在 19:11:27（`site-packages` 目录 mtime，删除条目会更新父目录），
-故障 22:23 才爆发，相隔 3 小时。已排除杀软（Defender 实时监控 `DisableRealtimeMonitoring: True`
-且无排除路径）；`server_manager` 日志该时段无记录；Windows 事件日志无可操作线索。
-**没有进程级审计策略，追不到是谁动的** —— 若这台机器还有别人或别的工具在跑，同样的删除可能再来一次。
+**根因已查明（2026-12-01）：真凶是 `git worktree remove` 穿透 `.venv` 目录联接。**
+worktree 里的 `.venv` 是指向主仓 `D:\erp_system\.venv` 的 junction（`mklink /J`）。`git worktree remove`
+递归删除 worktree 时**穿透 junction 删进真实 venv**：按 NTFS 字母序从 `aiohappyeyeballs` 一路删到
+`asyncpg`，撞上运行中后端锁定的 `asyncpg/protocol/*.pyd` 才中止（字母序在 `asyncpg` 之后的包和排最后的
+下划线目录都幸存），命令报 `failed to delete '...': Invalid argument` 只是表象——**若没有锁定文件，git
+会返回 rc=0「成功」并清空目标目录**（2026-12-01 受控复现证实）。三次事件与三条 `git worktree remove`
+命令逐秒吻合：10-22 19:11:26 `remove D:/erp_pilot_flake` ↔ mtime 19:11:27；11-27 08:36:46 remove
+（同秒 Invalid argument）；12-01 14:59:47.28 命令 ↔ site-packages mtime 14:59:47.87。此前"已排除杀软"
+的结论本身没错——不是杀软，当时也从未怀疑过 worktree 操作。
+**预防**：删任何 worktree 前先 `cmd /c rmdir <worktree>\.venv`（rmdir 不跟随目标，安全）；删后核实主仓
+`.venv/pyvenv.cfg` 与 `Scripts\python.exe` 仍在。**发现手段**：venv 损坏后运行中进程靠内存模块继续跑、
+健康检查全绿，只有重启或惰性导入（如登录的 `argon2`）才暴露——建议给 watchdog 加关键模块 import 自检。
 
 **为什么这不是"重启一下就好"**：同机曾有形态相近但根因不同的事故（中断的 pip 把
 `websockets`/`asyncpg` 留半成品，见 `venv-websockets-corruption-breaks-uvicorn` 的结论）——
