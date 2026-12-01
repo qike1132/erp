@@ -156,10 +156,30 @@ for i in 1 2 3 4 5 6; do curl -sk -w "%{time_total}s\n" -o /dev/null \
 > **执行记录（2026-12-01 13:11 更新）**：owner 已拍板 **F1-A**；`.env` 的
 > `ASYNC_DATABASE_REPLICA_URL` 已置空（字节级定点替换，缩小 91 字节=恰为该行 URL 长度；
 > 改前备份 `_ops/credentials/env_snapshots/.env.20261201_131134_pre_replica_disable.bak`，
-> 回滚=用备份覆盖回 `.env` 再重启 erp-prod）。**待 owner 重启 erp-prod 生效**（清单见下）。
+> 回滚=用备份覆盖回 `.env` 再重启 erp-prod）。
 > F2 已提交 `51991cb2`；F3 代码（replica_lag_task.py + 测试）随并行会话的
 > `aa1aeb39 feat(mobile)` 入库（共享暂存区被其提交卷走，内容已验证、归属记于此说明，
 > 不重写并行提交）；本报告+pitfalls 为 `09135c39`。
+>
+> **重启与复测（2026-12-01 13:20 起，全部实测）**：erp-prod 与 erp-arq 均已全新启动
+> （13:20:10，5002 监听 PID 35316，prod_runner `ready:true`/`frontend_ok:true`）。
+> 核验全绿：8 worker 各自打出「未配置只读副本，读取操作将使用主库」、
+> 「只读副本引擎初始化成功」0 条、`处理失败/ImportError` 0 条、5433 ESTABLISHED=0。
+> 新 arq 日志中的 `跳过延迟巡检` 确认巡检已按空 URL 跳过（启动交错期两条
+> `QueryCanceledError` 来自旧进程关停窗口，非持续现象）。
+>
+> 复测（§8 口径，token 实测经 nginx 443）：
+>
+> | 场景 | 修复前（副本路径） | 修复后（主库路径） |
+> |---|---|---|
+> | 冷查询（缓存 miss）×8 | 阵发 0.5–5.2s，健康窗口 18–19ms | **27–48ms，确定性** |
+> | stockout 冷查询 ×3 | 最大 5203ms（当日实测） | 24–30ms |
+> | 热（缓存/池热） | 15–21ms | 17–21ms |
+> | 多 worker 采样（每请求新连接）×8 | 未测（当时未做多 worker 采样） | 17–26ms，8/8 |
+>
+> 已知一次性残留：重启后**每个 worker 的首个请求**承担主库连接池冷启动
+> （实测第一发 2.9s，属 pool init，之后确定性 ≤50ms；稳态运行期不出现）。
+> 成功标准达成：冷缓存首次进入 = chunk(≈0–50ms) + API(≈30ms) + 渲染 ≈ 0.1s ≪ 1s。
 
 1. ~~拍板 F1~~：已定 A。
 2. **重启 erp-prod 使生效**（唯一剩余动作；提权）：
