@@ -299,6 +299,28 @@ Start-Process -FilePath 'C:\Program Files\PowerShell\7\pwsh.exe' `
 - 参数/日志文件名要按次唯一（`_pytest_args.<yyyyMMddHHmmss>.txt`），否则并发会话会把「全量」
   跑成对方的子集（2026-10-12 踩过，见 `run_full_tests.sh` 注释）。
 
+## 19. psql「挂住」≠ 服务器挂：先排除 PGPASSFILE 交互密码提示
+
+2026-12-01 事故（/report 性能诊断）：PGPASSFILE 只配了 `localhost:5432` 一条，后续改用
+`-h 127.0.0.1` / `-h ::1` / `-p 5433` 连接时 **pgpass 的 host/port 字段不匹配 → libpq 回退
+交互式密码提示 → 无终端环境下表现为「永久挂住」，被误判成服务器查询黑洞/进程创建病态**，
+差点写进诊断报告。修正 pgpass（补 5433 条目）并统一 `-h localhost` 后重测：主/副本新连接
+全部 100–230ms 正常。
+
+判据与做法：
+1. pgpass 匹配是**逐字段全等**：host 字段必须与 `-h` 后的字符串逐字一致（`localhost` ≠
+   `127.0.0.1` ≠ `::1`），port 不匹配同样不命中。
+2. 「连接/查询悬挂」类测量，先做一次**带已知匹配参数的对照连接**（`-h localhost -p <同pgpass>`
+   能秒连），再下服务器故障结论；`PGPASSWORD` 环境变量可作快速旁证。
+3. 无终端环境下 libpq 密码提示表现为无限等待而非报错——「挂住」要区分「在等输入」和
+   「在等服务器」，`psql -w`（--no-password）会让前者立刻显形为「no password supplied」失败。
+
+## 20. 表名按业务语义猜会翻车：先查 information_schema
+
+同日同任务：想查用户表直接 `FROM users` 报「关系不存在」——本仓表名是**单数** `user`。
+（本表 `SELECT ... FROM information_schema.tables WHERE table_schema='public'` 一查便知，
+不要按 ORM 惯例猜复数。）
+
 ## 清理临时文件：宽 glob 会连「别人的常驻脚本」一起删掉
 
 2026-11-16 事故：收尾清理 `logs/` 时用了
