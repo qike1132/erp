@@ -68,8 +68,8 @@
       </div>
     </template>
 
-    <!-- 空态 -->
-    <div v-else-if="!rows.length" class="m-empty">
+    <!-- 空态（加载失败时只显示错误横幅，不与空态同屏） -->
+    <div v-else-if="!isError" class="m-empty">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <rect x="3" y="4" width="18" height="18" rx="2" />
         <line x1="16" y1="2" x2="16" y2="6" />
@@ -121,9 +121,10 @@ const {
   inventoryDegraded, fifoDegraded,
 } = usePurchasePlanData(y, m)
 
-/** refetch 带 RefetchOptions 可选参，不能直接塞事件回调，统一包一层 */
-function onRefresh() {
-  void refetch()
+/** refetch 带 RefetchOptions 可选参，不能直接塞事件回调，包一层并透传 Promise
+ *  （下拉刷新的 await 依赖它真正等网络完成，返回 void 会让指示器瞬间消失） */
+async function onRefresh() {
+  await refetch()
 }
 
 const { rows, availableFactories } = useFactorySplit({

@@ -14,7 +14,6 @@ export function useMobilePullRefresh(
   const refreshing = ref(false)
   const PULL_THRESHOLD = 62
   const pullDistance = ref(0)
-  const pulling = ref(false)
   let startY = 0
   let tracking = false
   let containerEl: HTMLElement | null = null
@@ -37,7 +36,6 @@ export function useMobilePullRefresh(
     if (el.scrollTop <= 0) {
       tracking = true
       startY = e.touches[0]!.clientY
-      pulling.value = false
     }
   }
 
@@ -70,6 +68,12 @@ export function useMobilePullRefresh(
     pullDistance.value = 0
   }
 
+  /** iOS 手势被系统打断（来电/通知中心等）：只复位，不触发刷新 */
+  function onTouchCancel() {
+    tracking = false
+    pullDistance.value = 0
+  }
+
   const pullStyle = computed(() => {
     if (reduceMotion) return {}
     return { transform: `translateY(${pullDistance.value}px)` }
@@ -86,6 +90,7 @@ export function useMobilePullRefresh(
       containerEl.addEventListener('touchstart', onTouchStart, { passive: true })
       containerEl.addEventListener('touchmove', onTouchMove, { passive: false })
       containerEl.addEventListener('touchend', onTouchEnd, { passive: true })
+      containerEl.addEventListener('touchcancel', onTouchCancel, { passive: true })
     }
   })
 
@@ -94,8 +99,9 @@ export function useMobilePullRefresh(
       containerEl.removeEventListener('touchstart', onTouchStart)
       containerEl.removeEventListener('touchmove', onTouchMove)
       containerEl.removeEventListener('touchend', onTouchEnd)
+      containerEl.removeEventListener('touchcancel', onTouchCancel)
     }
   })
 
-  return { refreshing, pullDistance, pullStyle, pullText, pulling, PULL_THRESHOLD }
+  return { refreshing, pullDistance, pullStyle, pullText, PULL_THRESHOLD }
 }

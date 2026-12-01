@@ -18,27 +18,25 @@
     <MStockStats :total-order-qty="totalOrderQty" :total-stockin-qty="totalStockinQty" />
 
     <!-- 搜索（300ms 防抖，PC 同口径）；无顶部导航：返回走浏览器右缘右滑 -->
-    <div class="m-toolbar">
-      <div class="m-search">
-        <svg class="m-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="11" cy="11" r="7" />
-          <path d="m21 21-4.3-4.3" />
-        </svg>
-        <input
-          v-model.trim="searchInput"
-          type="search"
-          class="m-search-input"
-          placeholder="搜索产品名称"
-          aria-label="搜索产品"
-        />
-        <button
-          v-if="searchInput"
-          type="button"
-          class="m-search-clear"
-          aria-label="清空搜索"
-          @click="clearSearch"
-        >×</button>
-      </div>
+    <div class="m-search">
+      <svg class="m-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="7" />
+        <path d="m21 21-4.3-4.3" />
+      </svg>
+      <input
+        v-model.trim="searchInput"
+        type="search"
+        class="m-search-input"
+        placeholder="搜索产品名称"
+        aria-label="搜索产品"
+      />
+      <button
+        v-if="searchInput"
+        type="button"
+        class="m-search-clear"
+        aria-label="清空搜索"
+        @click="clearSearch"
+      >×</button>
     </div>
 
     <!-- 客户筛选（服务端 customer 参数，PC CustomerChipBar 同口径） -->
@@ -83,20 +81,20 @@
       @go-page="goPage"
     />
 
-    <!-- 空态 -->
-    <div v-else class="m-empty">
+    <!-- 空态（有错误时只显示错误横幅，不与空态同屏） -->
+    <div v-else-if="!error" class="m-empty">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <polyline points="21 8 21 21 3 21 3 8" />
         <rect x="1" y="3" width="22" height="5" rx="1" />
         <line x1="10" y1="12" x2="14" y2="12" />
       </svg>
-      <p>{{ searchInput || customer ? '未找到匹配库存' : '暂无库存数据' }}</p>
+      <p>{{ searchInput || (customer !== '全部') ? '未找到匹配库存' : '暂无库存数据' }}</p>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { stockApi } from '@/api'
 import { showToast } from '@/composables/useToast'
 import { getErrorStatus } from '@/types/errors'
@@ -108,14 +106,11 @@ import MStockTable from './components/MStockTable.vue'
 import type { InventoryItem } from '@/types'
 
 /**
- * 移动端库存汇总（/stock）：客户 × 产品库存明细，密集表格形态。
- *
- * 业务口径与 PC InventoryTab 逐列对齐（CTE 一一对应）：
- *   订单数量 = 未发完的订单余量 · 备货数量 = 已入库未消耗 · 总订单 = 备货 + 订单余量
- *   库存（结余） = 包装部入库 − 已出货
- * 展示形态（2026-12-01 owner 拍板）：PC 式密集行（MStockTable）、三格汇总
- * （MStockStats）、客户 chips、300ms 防抖搜索、每页 20 条（与 PC 及后端
- * inventory 预热键一致）；无头部（返回走浏览器右缘右滑），刷新走下拉。
+ * 移动端库存汇总（/stock）：客户 × 产品库存明细，PC 式密集表格（MStockTable）。
+ * 业务口径（订单数量/备货数量/总订单/库存结余的定义、0 留白规则）详见
+ * MStockTable 头注释与 docs/ops/2026-12-01-mobile-hub-stock-plan-launch.md。
+ * 交互要点：客户 chips 服务端筛选、300ms 防抖搜索、每页 20 条对齐后端
+ * inventory 预热键；无头部（返回走浏览器右缘右滑），刷新走下拉。
  */
 /** 与 PC InventoryTab 的 perPage=20 及后端启动预热键对齐 */
 const PAGE_SIZE = 20
@@ -129,7 +124,7 @@ const errorRetryable = ref(true)
 const searchInput = ref('')
 /** 300ms 防抖后才发请求（PC useDebouncedRef 同款，避免每次按键全量查询） */
 const debouncedProduct = useDebouncedRef(computed(() => searchInput.value), 300)
-const customer = ref('')
+const customer = ref('全部')
 const page = ref(1)
 const totalItems = ref(0)
 const totalOrderQty = ref(0)
@@ -187,12 +182,18 @@ function goPage(p: number) {
   if (p < 1 || p > totalPages.value || p === page.value) return
   page.value = p
   void loadStock()
-  window.scrollTo({ top: 0 })
+  // 实际滚动容器是 .m-layout-content（100dvh + overflow-y:auto），scroll window 无效
+  ;(document.querySelector('.m-layout-content') as HTMLElement | null)?.scrollTo({ top: 0 })
 }
 
 // 与 PC 同口径：任一筛选变化 → 回到第 1 页（防抖搜索在 debouncedProduct 上触发）
 watch([customer, debouncedProduct], () => {
   page.value = 1
+  void loadStock()
+})
+
+// 首屏加载（评审 High 回归：拆分时曾丢失本调用导致进页永久卡骨架屏）
+onMounted(() => {
   void loadStock()
 })
 
@@ -249,13 +250,11 @@ const { refreshing, pullDistance, pullStyle, pullText } = useMobilePullRefresh('
 }
 
 /* ---------- 搜索与筛选 ---------- */
-.m-toolbar {
-  margin-top: 10px;
-}
 .m-search {
   position: relative;
   display: flex;
   align-items: center;
+  margin-top: 10px;
 }
 .m-search-icon {
   position: absolute;

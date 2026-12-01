@@ -112,6 +112,7 @@
       role="dialog"
       aria-modal="true"
       aria-label="账户操作"
+      :inert="!sheetOpen"
       @keydown.esc="closeSheet"
     >
       <div class="m-sheet-group">
@@ -150,6 +151,7 @@ import { useRouter } from 'vue-router'
 import { APP_NAME, APP_VERSION } from '@/constants/brand'
 import { authApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
+import { isNavPathAllowed } from '@/router/navAccess'
 
 type HubEntryKey = 'overview' | 'stock' | 'plan'
 type HubIconTone = 'blue' | 'teal' | 'violet'
@@ -174,11 +176,12 @@ const hubEntries: readonly HubEntry[] = [
   { key: 'plan', label: '采购计划', subtitle: '月度排产、生产进度与延期预警', tone: 'violet', ariaLabel: '进入采购计划', requiredPath: '/purchase-plan' },
 ]
 
-// 与路由守卫同口径：非超管仅展示后端导航白名单里存在的入口，避免点击后吃 403
+// 与路由守卫同口径（复用 navAccess.isNavPathAllowed 的完整路径匹配）：
+// 非超管仅展示后端导航白名单里存在的入口，避免点击后吃 403
 const visibleEntries = computed<readonly HubEntry[]>(() => {
   if (authStore.user?.is_super) return hubEntries
   const allowed = authStore.filteredNavSections.flatMap((section) => section.items.map((item) => item.path))
-  return hubEntries.filter((entry) => !entry.requiredPath || allowed.includes(entry.requiredPath))
+  return hubEntries.filter((entry) => !entry.requiredPath || isNavPathAllowed(entry.requiredPath, allowed))
 })
 
 const userDisplayName = computed(() => authStore.user?.username || '用户')
