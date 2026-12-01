@@ -68,8 +68,8 @@
       </div>
     </template>
 
-    <!-- 空态（加载失败时只显示错误横幅，不与空态同屏） -->
-    <div v-else-if="!isError" class="m-empty">
+    <!-- 空态（仅「无数据且非错误」命中；加载失败时只显示错误横幅，不与空态同屏） -->
+    <div v-else-if="!isError && !rows.length" class="m-empty">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <rect x="3" y="4" width="18" height="18" rx="2" />
         <line x1="16" y1="2" x2="16" y2="6" />
@@ -79,8 +79,8 @@
       <p>{{ y }}年{{ m }}月暂无排产</p>
     </div>
 
-    <!-- 按日期的排产列表 -->
-    <MPlanDayList v-else :rows="rows" />
+    <!-- 按日期的排产列表（有数据且非错误；isError 时由上方错误横幅独显） -->
+    <MPlanDayList v-else-if="!isError" :rows="rows" />
   </div>
 </template>
 
