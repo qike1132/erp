@@ -16,10 +16,10 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-/** 静态行内样式基线（2026-11-28 审批控制台下线后实测 213）。只降不升。 */
-const BASELINE_TOTAL = 213
-/** 其中装饰类基线：这类应走 class 或设计令牌，不该出现在行内。 */
-const BASELINE_DECO = 58
+/** 静态行内样式基线（2026-12-01 移除 MProfileView 后实测 211）。只降不升。 */
+const BASELINE_TOTAL = 211
+/** 其中装饰类基线：这类应走 class 或设计令牌，不该出现在行内（同步从 58 收紧至 57）。 */
+const BASELINE_DECO = 57
 
 const DECO_RE =
   /(?:^|;)\s*(?:color|background(?:-\w+)?|border(?:-\w+)?|font-(?:size|weight)|box-shadow)\s*:/

@@ -1,460 +1,604 @@
 <template>
-  <div
-    class="m-dashboard"
-    :class="{ 'm-pull-refreshing': refreshing }"
-    :style="pullStyle"
-  >
-    <!-- 下拉刷新指示器 -->
-    <div class="m-pull" :class="{ 'm-pull-show': pullDistance > 0 || refreshing }">
-      <div
-        class="m-pull-spinner"
-        :class="{ 'm-pull-spinning': refreshing }"
-        :style="{ transform: refreshing ? undefined : `rotate(${pullDistance * 3.2}deg)` }"
-      />
-      <span class="m-pull-text">{{ pullText }}</span>
-    </div>
+  <div class="m-hub">
+    <!-- 顶部环境光（与 MLoginView 同系 Apple 轻氛围） -->
+    <div class="m-hub-ambient" aria-hidden="true" />
 
-    <!-- iOS Large Title 导航区 -->
-    <header class="m-header">
-      <div class="m-header-main">
-        <h1 class="m-title">概览</h1>
-        <p class="m-subtitle">
-          {{ todayLabel }}
-          <span class="m-live"><i class="m-live-dot" />实时</span>
+    <!-- 顶部：产品名 Large Title + 当前登录用户 -->
+    <header class="m-hub-header">
+      <div class="m-hub-heading">
+        <h1 class="m-hub-title">{{ APP_NAME }}</h1>
+        <p class="m-hub-meta">
+          <span>{{ todayLabel }}</span>
+          <span class="m-hub-sep" aria-hidden="true">·</span>
+          <span>{{ userDisplayName }}</span>
         </p>
       </div>
-      <button class="m-refresh-btn" aria-label="刷新数据" @click="refresh">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-          <polyline points="21 3 21 9 15 9" />
-        </svg>
+      <button
+        ref="avatarBtnRef"
+        type="button"
+        class="m-hub-avatar-btn"
+        aria-haspopup="dialog"
+        :aria-expanded="sheetOpen ? 'true' : 'false'"
+        aria-label="账户菜单"
+        @click="toggleSheet"
+      >
+        <span class="m-hub-avatar" :aria-hidden="true">{{ userInitial }}</span>
       </button>
     </header>
 
-    <!-- 核心指标 Hero 卡 -->
-    <section v-if="!loading || data" class="m-hero">
-      <div class="m-hero-top">
-        <span class="m-hero-eyebrow">今日业务</span>
-        <span class="m-hero-update">{{ lastUpdateText }}</span>
-      </div>
-      <div class="m-hero-metrics">
-        <div class="m-hero-metric">
-          <span class="m-hero-label">今日订单</span>
-          <span class="m-hero-value">{{ fmtNum(data?.orders?.daily_qty) }}</span>
-        </div>
-        <div class="m-hero-metric">
-          <span class="m-hero-label">今日总产值</span>
-          <span class="m-hero-value">{{ fmtMoney(data?.production?.total_value) }}</span>
-        </div>
-      </div>
-      <div class="m-hero-foot">
-        <!-- AUD-12（2026-10-24 审计）：orders.total_qty 是全历史累计件数（后端无
-             月度字段），原标签「本月订单」恒显示累计值、与同屏「总订单数量」卡片
-             同数字两个口径。标签改为与数据一致的「累计订单」；若产品要本月口径，
-             需后端补 month_qty（SUM FILTER order_date >= month_start）后再改回。 -->
-        <span>累计订单 {{ fmtNum(data?.orders?.total_qty) }}</span>
-        <!-- F3-04（2026-10-24 审计）：stock.total_amount 是全历史出库净额，
-             桌面 KPI 无「产值」标签——「累计产值」会被管理层当生产总产值读。 -->
-        <span>累计出库金额 {{ fmtMoney(data?.stock?.total_amount) }}</span>
+    <!-- 通栏功能入口（后续新模块在此追加同款入口卡即可，不放占位假图标） -->
+    <section class="m-hub-section" aria-label="功能入口">
+      <div class="m-hub-entries" data-testid="mobile-hub-entries">
+        <button
+          v-for="entry in visibleEntries"
+          :key="entry.key"
+          type="button"
+          class="m-hub-entry"
+          :data-hub-key="entry.key"
+          :aria-label="entry.ariaLabel"
+          @click="handleEntryClick(entry.key)"
+        >
+          <span :class="['m-hub-entry-icon', `m-hub-entry-icon--${entry.tone}`]" aria-hidden="true">
+            <!-- 概览：四宫格仪表盘 -->
+            <svg
+              v-if="entry.key === 'overview'"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <rect x="3" y="3" width="7" height="7" rx="1.5" />
+              <rect x="14" y="3" width="7" height="7" rx="1.5" />
+              <rect x="3" y="14" width="7" height="7" rx="1.5" />
+              <rect x="14" y="14" width="7" height="7" rx="1.5" />
+            </svg>
+            <!-- 库存：储物箱 -->
+            <svg
+              v-else-if="entry.key === 'stock'"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <polyline points="21 8 21 21 3 21 3 8" />
+              <rect x="1" y="3" width="22" height="5" rx="1" />
+              <line x1="10" y1="12" x2="14" y2="12" />
+            </svg>
+            <!-- 采购计划：日历 -->
+            <svg
+              v-else-if="entry.key === 'plan'"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <rect x="3" y="4" width="18" height="18" rx="2" />
+              <line x1="16" y1="2" x2="16" y2="6" />
+              <line x1="8" y1="2" x2="8" y2="6" />
+              <line x1="3" y1="10" x2="21" y2="10" />
+            </svg>
+          </span>
+          <span class="m-hub-entry-body">
+            <span class="m-hub-entry-title">{{ entry.label }}</span>
+            <span class="m-hub-entry-sub">{{ entry.subtitle }}</span>
+          </span>
+          <svg class="m-hub-entry-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="9 18 15 12 9 6" />
+          </svg>
+        </button>
       </div>
     </section>
 
-    <!-- 错误横幅 -->
-    <div v-if="error" class="m-error-banner" role="alert">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <circle cx="12" cy="12" r="10" />
-        <line x1="12" y1="8" x2="12" y2="12" />
-        <line x1="12" y1="16" x2="12.01" y2="16" />
-      </svg>
-      <span class="m-error-text">数据加载异常</span>
-      <button class="m-error-retry" @click="loadData">重试</button>
-    </div>
+    <footer class="m-hub-footer">
+      <span>{{ APP_NAME }} {{ APP_VERSION }}</span>
+    </footer>
 
-    <!-- 加载骨架 -->
-    <template v-if="loading && !data">
-      <div v-for="i in 3" :key="'sk-' + i" class="m-skeleton">
-        <div class="m-skel-head">
-          <div class="m-skel-icon" />
-          <div class="m-skel-title" />
+    <!-- 账户操作表（点击头像呼出）：注销入口收在这里，与功能入口拉开破坏性操作的权重 -->
+    <div
+      class="m-sheet-backdrop"
+      :class="{ 'm-sheet-open': sheetOpen }"
+      aria-hidden="true"
+      @click="closeSheet"
+    />
+    <div
+      class="m-sheet"
+      :class="{ 'm-sheet-open': sheetOpen }"
+      role="dialog"
+      aria-modal="true"
+      aria-label="账户操作"
+      @keydown.esc="closeSheet"
+    >
+      <div class="m-sheet-group">
+        <div class="m-sheet-user">
+          <span class="m-sheet-avatar" aria-hidden="true">{{ userInitial }}</span>
+          <span class="m-sheet-name">{{ userDisplayName }}</span>
+          <span class="m-sheet-role">{{ userRoleLabel }}</span>
         </div>
-        <div class="m-skel-line" />
-        <div class="m-skel-line short" />
+        <button
+          type="button"
+          class="m-sheet-item m-sheet-item--danger"
+          data-hub-key="logout"
+          :disabled="loggingOut"
+          @click="onLogout"
+        >
+          {{ loggingOut ? '退出中…' : '退出登录' }}
+        </button>
       </div>
-    </template>
-
-    <!-- 分组卡片 -->
-    <template v-else>
-      <h2 class="m-section-title">业务</h2>
-      <div :class="['m-card-wrap', { 'm-card-in': visibleCards[1] }]">
-        <StockOverviewCard :data="data" :fmt-num="fmtNum" :fmt-money="fmtMoney" />
+      <div class="m-sheet-group">
+        <button
+          ref="cancelBtnRef"
+          type="button"
+          class="m-sheet-item m-sheet-item--bold"
+          @click="closeSheet"
+        >
+          取消
+        </button>
       </div>
-      <div :class="['m-card-wrap', { 'm-card-in': visibleCards[0] }]">
-        <OrderOverviewCard :data="data" :fmt-num="fmtNum" :fmt-money="fmtMoney" />
-      </div>
-
-      <h2 class="m-section-title">生产</h2>
-      <div :class="['m-card-wrap', { 'm-card-in': visibleCards[2] }]">
-        <ProductionDeptCard
-          :data="data"
-          :sorted-departments="sortedDepartments"
-          :fmt-num="fmtNum"
-          :fmt-money="fmtMoney"
-          :rank-label="rankLabel"
-        />
-      </div>
-
-      <h2 class="m-section-title">仓储</h2>
-      <div :class="['m-card-wrap', { 'm-card-in': visibleCards[3] }]">
-        <WarehouseCard :data="data" :fmt-num="fmtNum" :fmt-money="fmtMoney" />
-      </div>
-    </template>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
-import StockOverviewCard from './components/StockOverviewCard.vue'
-import OrderOverviewCard from './components/OrderOverviewCard.vue'
-import ProductionDeptCard from './components/ProductionDeptCard.vue'
-import WarehouseCard from './components/WarehouseCard.vue'
-import { useDashboardMobileData } from './composables/useDashboardMobileData'
+import { computed, nextTick, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { APP_NAME, APP_VERSION } from '@/constants/brand'
+import { authApi } from '@/api'
+import { useAuthStore } from '@/stores/auth'
 
-const {
-  loading,
-  refreshing,
-  error,
-  data,
-  visibleCards,
-  lastUpdateText,
-  sortedDepartments,
-  rankLabel,
-  fmtNum,
-  fmtMoney,
-  loadData,
-  refresh,
-  onPullRefresh,
-} = useDashboardMobileData()
+type HubEntryKey = 'overview' | 'stock' | 'plan'
+type HubIconTone = 'blue' | 'teal' | 'violet'
 
-/* ---------- 顶部日期 ---------- */
+interface HubEntry {
+  key: HubEntryKey
+  label: string
+  subtitle: string
+  tone: HubIconTone
+  ariaLabel: string
+  /** 导航白名单路径：非超管用户仅在后端导航数据包含该路径时可见（超管全可见） */
+  requiredPath?: string
+}
+
+const router = useRouter()
+const authStore = useAuthStore()
+
+// 仅收录真实可达的功能入口；后续扩展移动端业务模块时在此追加并配对路由即可。
+const hubEntries: readonly HubEntry[] = [
+  { key: 'overview', label: '概览', subtitle: '今日订单、生产与仓储实时数据', tone: 'blue', ariaLabel: '进入概览' },
+  { key: 'stock', label: '库存', subtitle: '客户×产品库存与订单备货汇总', tone: 'teal', ariaLabel: '进入库存', requiredPath: '/stock' },
+  { key: 'plan', label: '采购计划', subtitle: '月度排产、生产进度与延期预警', tone: 'violet', ariaLabel: '进入采购计划', requiredPath: '/purchase-plan' },
+]
+
+// 与路由守卫同口径：非超管仅展示后端导航白名单里存在的入口，避免点击后吃 403
+const visibleEntries = computed<readonly HubEntry[]>(() => {
+  if (authStore.user?.is_super) return hubEntries
+  const allowed = authStore.filteredNavSections.flatMap((section) => section.items.map((item) => item.path))
+  return hubEntries.filter((entry) => !entry.requiredPath || allowed.includes(entry.requiredPath))
+})
+
+const userDisplayName = computed(() => authStore.user?.username || '用户')
+const userInitial = computed(() => userDisplayName.value.charAt(0).toUpperCase())
+const userRoleLabel = computed(() => (authStore.user?.is_super ? '超级管理员' : '普通用户'))
+
 const todayLabel = computed(() => {
   const now = new Date()
   const week = ['日', '一', '二', '三', '四', '五', '六'][now.getDay()]
   return `${now.getMonth() + 1}月${now.getDate()}日 星期${week}`
 })
 
-/* ---------- 下拉刷新（iOS 橡皮筋） ---------- */
-const PULL_THRESHOLD = 62
-const pullDistance = ref(0)
-const pulling = ref(false)
-let startY = 0
-let tracking = false
-let containerEl: HTMLElement | null = null
-const reduceMotion = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+/* ---------- 账户操作表（点击头像呼出） ---------- */
+const sheetOpen = ref(false)
+const avatarBtnRef = ref<HTMLButtonElement | null>(null)
+const cancelBtnRef = ref<HTMLButtonElement | null>(null)
 
-function findScrollContainer(): HTMLElement | null {
-  let el: HTMLElement | null = document.querySelector('.m-layout-content')
-  if (!el) {
-    el = document.querySelector('.m-dashboard')?.parentElement ?? null
-  }
-  return el
+async function openSheet() {
+  sheetOpen.value = true
+  // 焦点移入操作表：键盘/读屏用户打开后第一步就落在「取消」上（Escape 也可关闭）
+  await nextTick()
+  cancelBtnRef.value?.focus()
 }
 
-function onTouchStart(e: TouchEvent) {
-  if (refreshing.value) return
-  const el = containerEl
-  if (!el) return
-  if (el.scrollTop <= 0) {
-    tracking = true
-    startY = e.touches[0]!.clientY
-    pulling.value = false
+async function closeSheet() {
+  if (!sheetOpen.value) return
+  sheetOpen.value = false
+  await nextTick()
+  avatarBtnRef.value?.focus()
+}
+
+function toggleSheet() {
+  if (sheetOpen.value) {
+    void closeSheet()
+  } else {
+    void openSheet()
   }
 }
 
-function onTouchMove(e: TouchEvent) {
-  if (!tracking || refreshing.value) return
-  const delta = e.touches[0]!.clientY - startY
-  if (delta <= 0) {
-    pullDistance.value = 0
+// N-30（2026-11-21 审计，原移动端注销守卫迁入）：
+// 防重入——连点两次不得并发两个 /auth/logout 且重复 router.replace；
+// 与桌面端 DashboardView.handleLogout 同款：接口失败也照样清本地态并跳登录页。
+const loggingOut = ref(false)
+async function onLogout() {
+  if (loggingOut.value) return
+  loggingOut.value = true
+  try {
+    await authApi.logout()
+  } catch {
+    // 接口失败也要清本地态并跳登录页；这里显式吞掉，避免 unhandledrejection
+    // 冒到全局监控（本地会话已在 finally 清干净）。
+  } finally {
+    authStore.logout()
+    router.replace('/login')
+    loggingOut.value = false
+  }
+}
+
+function handleEntryClick(key: HubEntryKey) {
+  if (key === 'overview') {
+    router.push('/overview')
     return
   }
-  // 橡皮筋：下拉距离越远阻力越大
-  const resisted = Math.round(delta * 0.5)
-  pullDistance.value = Math.min(resisted, 90)
-  if (pullDistance.value > 0 && containerEl && containerEl.scrollTop <= 0) {
-    e.preventDefault()
+  if (key === 'stock') {
+    router.push('/stock')
+    return
+  }
+  if (key === 'plan') {
+    router.push('/purchase-plan')
   }
 }
-
-async function onTouchEnd() {
-  if (!tracking) return
-  tracking = false
-  if (pullDistance.value >= PULL_THRESHOLD) {
-    await onPullRefresh()
-  }
-  pullDistance.value = 0
-}
-
-const pullStyle = computed(() => {
-  if (reduceMotion) return {}
-  return { transform: `translateY(${pullDistance.value}px)` }
-})
-
-const pullText = computed(() => {
-  if (refreshing.value) return '刷新中…'
-  return pullDistance.value >= PULL_THRESHOLD ? '松开刷新' : '下拉刷新'
-})
-
-onMounted(() => {
-  containerEl = findScrollContainer()
-  if (containerEl) {
-    containerEl.addEventListener('touchstart', onTouchStart, { passive: true })
-    containerEl.addEventListener('touchmove', onTouchMove, { passive: false })
-    containerEl.addEventListener('touchend', onTouchEnd, { passive: true })
-  }
-})
-
-onUnmounted(() => {
-  if (containerEl) {
-    containerEl.removeEventListener('touchstart', onTouchStart)
-    containerEl.removeEventListener('touchmove', onTouchMove)
-    containerEl.removeEventListener('touchend', onTouchEnd)
-  }
-})
 </script>
 
 <style scoped>
-.m-dashboard {
-  min-height: 100%;
-  background: #f5f5f7;
-  padding: calc(var(--m-safe-top, 0px) + 8px) 0 calc(var(--m-tabbar-safe, 72px) + 8px);
-  transition: transform 0.25s var(--m-ease-out);
-  will-change: transform;
-}
-
-.m-dashboard.m-pull-refreshing {
-  transition: transform 0.35s var(--m-ease-spring);
-}
-
-/* ---------- 下拉刷新指示器 ---------- */
-.m-pull {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  height: 40px;
-  opacity: 0;
-  transform: translateY(-12px);
-  transition: opacity 0.2s var(--m-ease-smooth), transform 0.2s var(--m-ease-smooth);
-}
-.m-pull-show { opacity: 1; transform: translateY(0); }
-.m-pull-spinner {
-  width: 18px;
-  height: 18px;
-  border: 2px solid rgba(0, 113, 227, 0.2);
-  border-top-color: #0071e3;
-  border-radius: 50%;
-}
-.m-pull-spinning { animation: m-pull-spin 0.7s linear infinite; }
-.m-pull-text { font-size: var(--fs-caption); font-weight: 500; color: #86868b; }
-@keyframes m-pull-spin {
-  to { transform: rotate(360deg); }
-}
-
-/* ---------- 导航区 ---------- */
-.m-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  padding: 8px 20px 4px;
-}
-.m-title {
-  margin: 0;
-  font-size: 34px;
-  font-weight: 800;
-  letter-spacing: -0.6px;
-  color: #1d1d1f;
-}
-.m-subtitle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 4px 0 0;
-  font-size: 13px;
-  font-weight: 500;
-  color: #86868b;
-}
-.m-live { display: inline-flex; align-items: center; gap: 5px; color: #aeaeb2; }
-.m-live-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #30d158;
-}
-.m-refresh-btn {
-  width: 36px;
-  height: 36px;
-  margin-top: 4px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.8);
-  color: #0071e3;
-  cursor: pointer;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
-  -webkit-tap-highlight-color: transparent;
-}
-.m-refresh-btn svg { width: 18px; height: 18px; }
-.m-refresh-btn:active { transform: scale(0.9); opacity: 0.7; }
-
-/* ---------- 核心 Hero 卡 ---------- */
-.m-hero {
-  margin: 12px 16px 0;
-  padding: 18px 20px 16px;
-  border-radius: 22px;
-  color: #fff;
-  background:
-    radial-gradient(120% 160% at 100% 0%, rgba(41, 151, 255, 0.55) 0%, rgba(0, 113, 227, 0) 45%),
-    linear-gradient(135deg, #0071e3 0%, #0a84ff 100%);
-  box-shadow: 0 8px 24px rgba(0, 113, 227, 0.28);
-  animation: m-fade-rise 0.5s var(--m-ease-out) both;
-}
-.m-hero-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.m-hero-eyebrow {
-  font-size: var(--fs-caption);
-  font-weight: 600;
-  letter-spacing: 0.4px;
-  opacity: 0.85;
-}
-.m-hero-update { font-size: 11px; font-weight: 500; opacity: 0.75; }
-.m-hero-metrics {
-  display: flex;
-  align-items: stretch;
-  margin-top: 16px;
-}
-.m-hero-metric {
-  flex: 1;
+.m-hub {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-}
-.m-hero-metric + .m-hero-metric {
-  padding-left: 20px;
-  border-left: 1px solid rgba(255, 255, 255, 0.22);
-}
-.m-hero-label { font-size: 13px; font-weight: 500; opacity: 0.8; }
-.m-hero-value {
-  font-size: 30px;
-  font-weight: 800;
-  letter-spacing: -0.8px;
-  line-height: 1.1;
-}
-.m-hero-foot {
-  display: flex;
-  justify-content: space-between;
-  margin-top: 16px;
-  padding-top: 12px;
-  border-top: 1px solid rgba(255, 255, 255, 0.18);
-  font-size: var(--fs-caption);
-  font-weight: 500;
-  opacity: 0.85;
+  min-height: 100%;
+  padding: calc(var(--m-safe-top, 0px) + 20px) 20px calc(var(--m-safe-bottom, 0px) + 24px);
+  background: var(--m-bg-deep, #f5f5f7);
+  box-sizing: border-box;
+  overflow: hidden;
 }
 
-/* ---------- 分节标题 ---------- */
-.m-section-title {
-  margin: 24px 20px 8px;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.3px;
-  color: #86868b;
+.m-hub-ambient {
+  position: absolute;
+  top: -180px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 480px;
+  height: 360px;
+  background: radial-gradient(
+    closest-side,
+    rgba(0, 113, 227, 0.09),
+    rgba(41, 151, 255, 0.04) 55%,
+    transparent 100%
+  );
+  pointer-events: none;
 }
 
-/* ---------- 卡片容器 ---------- */
-.m-card-wrap {
-  margin: 0 16px 12px;
-  opacity: 0;
-  transform: translateY(12px);
-  transition: opacity 0.4s var(--m-ease-out), transform 0.4s var(--m-ease-out);
-}
-.m-card-in { opacity: 1; transform: translateY(0); }
-
-/* ---------- 错误横幅 ---------- */
-.m-error-banner {
+/* ---------- 顶部标题与用户 ---------- */
+.m-hub-header {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 12px 16px 0;
-  padding: 12px 14px;
-  background: #fef2f2;
-  border-radius: 14px;
-  color: #dc2626;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0 0;
 }
-.m-error-banner svg { width: 18px; height: 18px; flex-shrink: 0; }
-.m-error-text { flex: 1; font-size: 13px; font-weight: 500; }
-.m-error-retry {
-  background: #dc2626;
-  color: #fff;
-  border: none;
-  border-radius: 9px;
-  padding: 6px 14px;
-  font-size: var(--fs-caption);
-  font-weight: 600;
+
+.m-hub-heading {
+  min-width: 0;
+}
+
+.m-hub-title {
+  margin: 0;
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  line-height: 1.2;
+  color: var(--m-text-primary, #1d1d1f);
+}
+
+.m-hub-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 0;
+  font-size: 13px;
+  font-weight: 400;
+  color: #6e6e73;
+}
+
+.m-hub-sep {
+  color: var(--m-text-tertiary, #aeaeb2);
+}
+
+.m-hub-avatar-btn {
+  padding: 0;
+  border: 0;
+  background: none;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  border-radius: 22px;
+  flex-shrink: 0;
 }
 
-/* ---------- 骨架 ---------- */
-.m-skeleton {
-  margin: 12px 16px 0;
-  background: #ffffff;
-  border-radius: 20px;
-  padding: 16px;
-  border: 0.5px solid rgba(0, 0, 0, 0.04);
+.m-hub-avatar-btn:focus-visible {
+  outline: 2px solid var(--m-accent, #0071e3);
+  outline-offset: 3px;
 }
-.m-skel-head { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
-.m-skel-icon {
-  width: 36px;
-  height: 36px;
+
+.m-hub-avatar-btn:active .m-hub-avatar {
+  transform: scale(0.92);
+}
+
+.m-hub-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 22px;
+  background: linear-gradient(145deg, #2a9dff 0%, #0071e3 100%);
+  color: #ffffff;
+  font-size: 17px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  letter-spacing: 0;
+  transition: transform 120ms var(--m-ease-out, cubic-bezier(0.2, 0, 0, 1));
+}
+
+/* ---------- 通栏入口卡 ---------- */
+.m-hub-section {
+  position: relative;
+  flex: 1;
+}
+
+.m-hub-entries {
+  margin-top: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.m-hub-entry {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border: 0;
+  border-radius: var(--m-radius-card-md, 16px);
+  background: var(--m-bg-card, #ffffff);
+  box-shadow: var(--m-shadow-soft, 0 1px 2px rgba(0, 0, 0, 0.04));
+  font: inherit;
+  color: var(--m-text-primary, #1d1d1f);
+  cursor: pointer;
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 120ms var(--m-ease-out, cubic-bezier(0.2, 0, 0, 1)), background 120ms var(--m-ease-out, cubic-bezier(0.2, 0, 0, 1));
+}
+
+.m-hub-entry:active {
+  transform: scale(0.98);
+  background: #f7f7f9;
+}
+
+.m-hub-entry:focus-visible {
+  outline: 2px solid var(--m-accent, #0071e3);
+  outline-offset: 2px;
+}
+
+.m-hub-entry-icon {
+  width: 46px;
+  height: 46px;
   border-radius: 10px;
-  background: linear-gradient(90deg, #e2e8f0, #cbd5e1, #e2e8f0);
-  background-size: 200% 100%;
-  animation: m-shimmer 1.6s ease-in-out infinite;
-}
-.m-skel-title {
-  width: 40%;
-  height: 14px;
-  border-radius: 7px;
-  background: linear-gradient(90deg, #e2e8f0, #cbd5e1, #e2e8f0);
-  background-size: 200% 100%;
-  animation: m-shimmer 1.6s ease-in-out infinite;
-}
-.m-skel-line {
-  height: 12px;
-  border-radius: 6px;
-  margin-bottom: 8px;
-  background: linear-gradient(90deg, #f2f2f7, #e5e5ea, #f2f2f7);
-  background-size: 200% 100%;
-  animation: m-shimmer 1.6s ease-in-out infinite;
-}
-.m-skel-line.short { width: 60%; }
-
-@keyframes m-shimmer {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  flex-shrink: 0;
 }
 
-@keyframes m-fade-rise {
-  from { opacity: 0; transform: translateY(14px); }
-  to { opacity: 1; transform: translateY(0); }
+.m-hub-entry-icon svg {
+  width: 24px;
+  height: 24px;
+}
+
+.m-hub-entry-icon--blue {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0) 55%),
+    linear-gradient(160deg, #2a9dff 0%, #0071e3 100%);
+}
+
+.m-hub-entry-icon--teal {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0) 55%),
+    linear-gradient(160deg, #5ac8fa 0%, #0a84ff 100%);
+}
+
+.m-hub-entry-icon--violet {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0) 55%),
+    linear-gradient(160deg, #c06be8 0%, #8944d6 100%);
+}
+
+.m-hub-entry-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.m-hub-entry-title {
+  font-size: var(--m-font-body-lg, 15px);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.m-hub-entry-sub {
+  margin-top: 2px;
+  font-size: var(--m-font-body-sm, 13px);
+  font-weight: 400;
+  color: #6e6e73;
+  line-height: 1.3;
+}
+
+.m-hub-entry-chevron {
+  width: 18px;
+  height: 18px;
+  color: var(--m-text-tertiary, #aeaeb2);
+  flex-shrink: 0;
+}
+
+/* ---------- 底部信息 ---------- */
+.m-hub-footer {
+  position: relative;
+  text-align: center;
+  padding-top: 28px;
+  font-size: 12px;
+  color: var(--m-text-tertiary, #aeaeb2);
+}
+
+/* ---------- 账户操作表（Action Sheet） ---------- */
+.m-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  background: rgba(0, 0, 0, 0.4);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms var(--m-ease-out, cubic-bezier(0.2, 0, 0, 1));
+}
+
+.m-sheet-backdrop.m-sheet-open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.m-sheet {
+  position: fixed;
+  left: 10px;
+  right: 10px;
+  bottom: calc(var(--m-safe-bottom, 0px) + 12px);
+  z-index: 11;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transform: translateY(calc(100% + 24px));
+  transition: transform 260ms var(--m-ease-out, cubic-bezier(0.2, 0, 0, 1));
+}
+
+.m-sheet.m-sheet-open {
+  transform: translateY(0);
+}
+
+.m-sheet-group {
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.m-sheet-user {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 18px 16px 14px;
+  border-bottom: 0.5px solid rgba(60, 60, 67, 0.29);
+}
+
+.m-sheet-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 22px;
+  background: linear-gradient(145deg, #2a9dff 0%, #0071e3 100%);
+  color: #ffffff;
+  font-size: 17px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+}
+
+.m-sheet-name {
+  font-size: var(--m-font-body-lg, 15px);
+  font-weight: 600;
+  color: var(--m-text-primary, #1d1d1f);
+}
+
+.m-sheet-role {
+  font-size: var(--m-font-label-xs, 11px);
+  color: #6e6e73;
+}
+
+.m-sheet-item {
+  width: 100%;
+  min-height: 52px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 19px;
+  color: var(--m-accent, #0071e3);
+  text-align: center;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.m-sheet-item:active {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.m-sheet-item:focus-visible {
+  outline: 2px solid var(--m-accent, #0071e3);
+  outline-offset: -2px;
+}
+
+.m-sheet-item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.m-sheet-item--danger {
+  color: var(--m-accent-red, #ff3b30);
+}
+
+.m-sheet-item--bold {
+  font-weight: 600;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .m-dashboard { transition: none; }
-  .m-hero, .m-card-wrap, .m-skeleton * { animation: none; }
-  .m-card-wrap { transition: none; }
+  .m-hub-avatar,
+  .m-hub-entry,
+  .m-sheet,
+  .m-sheet-backdrop {
+    transition: none;
+  }
+  .m-hub-avatar-btn:active .m-hub-avatar,
+  .m-hub-entry:active {
+    transform: none;
+  }
+  .m-sheet {
+    transform: none;
+    display: none;
+  }
+  .m-sheet.m-sheet-open {
+    display: flex;
+  }
+  .m-sheet-backdrop {
+    display: none;
+  }
+  .m-sheet-backdrop.m-sheet-open {
+    display: block;
+    opacity: 0.4;
+  }
 }
 </style>

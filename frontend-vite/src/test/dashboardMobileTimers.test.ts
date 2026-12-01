@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/api', () => ({ dashboardApi: { mobile: mocks.mobile } }))
 
-import { useDashboardMobileData } from '@/mobile/views/dashboard/composables/useDashboardMobileData'
+import { useDashboardMobileData } from '@/mobile/views/overview/composables/useDashboardMobileData'
 
 const Host = defineComponent({
   setup() {

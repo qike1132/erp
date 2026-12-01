@@ -4,7 +4,7 @@ import { formatNumber } from '@/utils/format'
 import type { MobileDashboardData } from '@/api/dashboard'
 import { getErrorMessage } from '@/types/errors'
 
-/** 移动端仪表盘数据加载与状态管理 */
+/** 移动端概览页数据加载与状态管理 */
 export function useDashboardMobileData() {
   const loading = ref(true)
   const refreshing = ref(false)
@@ -84,7 +84,7 @@ export function useDashboardMobileData() {
       // L-22（2026-11-21 审计）：hero 区 axios 英文 message 直出（如 "Network Error"）→
       // 走 getErrorMessage 统一映射中文；非 Error 抛出物回退通用文案
       error.value = e instanceof Error ? getErrorMessage(e) : '网络请求失败'
-      console.warn('[DashboardMobile] load error:', e)
+      console.warn('[OverviewMobile] load error:', e)
     } finally {
       if (seq === loadSeq) {
         loading.value = false

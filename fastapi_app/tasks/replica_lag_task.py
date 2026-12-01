@@ -13,11 +13,16 @@ ASYNC_DATABASE_REPLICA_URL）。副本若悄悄断流，报表/列表的读流�
 - 连接失败（副本进程挂掉）按 ERROR 记录——这是比 lag 超阈更严重的信号，
   但 ARQ 任务本身不抛错退出（下一轮 cron 继续探测，避免 max_tries 耗尽
   后任务被丢弃而监控静默失效）。
+- 巡检同时测量**查询探针耗时**（本任务的探测查询段总耗时）并按阈值告警：
+  回放延迟为 0 不代表查询不卡——2026-12-01 /report 3s 停顿期间本任务全程
+  报「回放延迟正常: 0s」，查询亚健康此前完全无信号（该次诊断见
+  docs/2026-12-01-report-first-load-perf-diagnosis.md）。
 
 复制槽（primary_slot_name）未配置的原因与主库侧操作步骤见
 docs/analysis/09_postgresql_replica_investigation_2026-10-01.md §3.1。
 """
 import logging
+import time
 
 from fastapi_app.core.config import settings
 
@@ -25,6 +30,10 @@ logger = logging.getLogger(__name__)
 
 #: 延迟告警阈值（秒）
 REPLICA_LAG_WARN_SECONDS = 300
+
+#: 查询探针告警阈值（秒）：健康副本探测段为毫秒级（2026-12-01 实测），超阈即视为
+#: 副本查询亚健康——读流量可能在个别坏连接上停顿数秒
+REPLICA_QUERY_PROBE_WARN_SECONDS = 1.0
 
 
 async def replica_lag_task(ctx: dict) -> dict:
@@ -69,7 +78,9 @@ async def replica_lag_task(ctx: dict) -> dict:
             # 连上的不是副本（URL 配错指向主库）——配置错误，不报 lag
             logger.warning("ASYNC_DATABASE_REPLICA_URL 指向的不是热备实例，请检查配置")
             return {'ok': False, 'error': 'not-in-recovery'}
+        probe_started = time.perf_counter()
         lag = await conn.fetchval('SELECT now() - pg_last_xact_replay_timestamp()')
+        probe_elapsed = time.perf_counter() - probe_started
     except Exception as e:  # defensive: 见上方说明，这里必须兜住 asyncpg 自己的异常族
         logger.error("只读副本延迟查询失败（副本可能卡住或链路中断）: %s", e)
         return {'ok': False, 'error': 'query-failed'}
@@ -79,9 +90,15 @@ async def replica_lag_task(ctx: dict) -> dict:
         except Exception as e:  # defensive: 关连接失败不应让任务失败，连接随进程回收
             logger.debug("只读副本连接关闭失败: %s", e)
 
+    if probe_elapsed > REPLICA_QUERY_PROBE_WARN_SECONDS:
+        logger.warning(
+            "只读副本查询探针耗时 %.2fs（阈值 %.1fs）——副本查询亚健康，读流量可能在坏连接上停顿数秒",
+            probe_elapsed, REPLICA_QUERY_PROBE_WARN_SECONDS,
+        )
+
     if lag is None:
         # 主库从未产生可回放事务（新库）——正常
-        return {'ok': True, 'lag_seconds': None}
+        return {'ok': True, 'lag_seconds': None, 'probe_seconds': round(probe_elapsed, 3)}
 
     lag_seconds = lag.total_seconds()
     if lag_seconds > REPLICA_LAG_WARN_SECONDS:
@@ -91,4 +108,5 @@ async def replica_lag_task(ctx: dict) -> dict:
         )
     else:
         logger.info("只读副本回放延迟正常: %.0fs", lag_seconds)
-    return {'ok': True, 'lag_seconds': round(lag_seconds, 1)}
+    return {'ok': True, 'lag_seconds': round(lag_seconds, 1),
+            'probe_seconds': round(probe_elapsed, 3)}

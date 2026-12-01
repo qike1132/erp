@@ -79,8 +79,10 @@ const pcRoutes: RouteRecordRaw[] = [
 ]
 
 // ==================== 移动端路由====================
-// 2026-11-23：移动端收敛为「概览 / 登录 / 我的」三个页面，其余页面与路由已下线。
-// 已删路径（/product、/stock、/shipment 等）由通配路由回到 /dashboard，而不是 404。
+// 2026-12-01：移动端 /dashboard 重构为选择式首页（通栏入口卡：概览/库存/采购计划；
+// 注销收在头像呼出的账户操作表里），原概览页整体迁至 /overview，
+// 「我的」（/profile）与底部 TabBar 已彻底移除。
+// 已删路径（/profile、/product、/shipment 等）由通配路由回到 /dashboard，而不是 404。
 const mobileRoutes: RouteRecordRaw[] = [
   {
     path: '/login',
@@ -95,8 +97,11 @@ const mobileRoutes: RouteRecordRaw[] = [
     children: [
       { path: '', redirect: '/dashboard' },
       { path: 'dashboard', name: 'MDashboard', component: () => import('@/mobile/views/dashboard/DashboardMobile.vue'), meta: { navExempt: true } },
-      // 「我的」不在后端导航数据里，显式 navExempt，避免非超管用户被守卫重定向回 /dashboard
-      { path: 'profile', name: 'MProfile', component: () => import('@/mobile/views/profile/MProfileView.vue'), meta: { navExempt: true } },
+      // /overview 不在后端导航数据里，显式 navExempt，避免非超管用户点「概览」被守卫踢回 /dashboard
+      { path: 'overview', name: 'MOverview', component: () => import('@/mobile/views/overview/OverviewMobile.vue'), meta: { navExempt: true } },
+      // /stock、/purchase-plan 有权限语义：不设 navExempt，非超管由导航白名单守卫把关（与 PC 同口径）
+      { path: 'stock', name: 'MStock', component: () => import('@/mobile/views/stock/MStockView.vue') },
+      { path: 'purchase-plan', name: 'MPurchasePlan', component: () => import('@/mobile/views/purchase-plan/MPurchasePlanView.vue') },
     ],
   },
   { path: '/:pathMatch(.*)*', redirect: '/dashboard' },

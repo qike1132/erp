@@ -69,7 +69,9 @@ async def test_close_failure_does_not_raise(monkeypatch):
 
     result = await mod.replica_lag_task({})
 
-    assert result == {'ok': True, 'lag_seconds': 3.0}
+    assert result['ok'] is True
+    assert result['lag_seconds'] == 3.0
+    assert result['probe_seconds'] < 0.5  # 假连接瞬时返回，探针耗时应远低于阈值
 
 
 @pytest.mark.asyncio
@@ -79,8 +81,24 @@ async def test_happy_path_reports_lag(monkeypatch):
 
     result = await mod.replica_lag_task({})
 
-    assert result == {'ok': True, 'lag_seconds': 12.5}
+    assert result['ok'] is True
+    assert result['lag_seconds'] == 12.5
+    assert 'probe_seconds' in result
     assert conn.closed is True
+
+
+@pytest.mark.asyncio
+async def test_slow_probe_warns(monkeypatch, caplog):
+    """查询探针超阈值 → warning（副本查询亚健康信号，回放延迟为 0 也可能查询卡）。"""
+    conn = _FakeConn([True, timedelta(seconds=0)])
+    _wire(monkeypatch, conn)
+    monkeypatch.setattr(mod, 'REPLICA_QUERY_PROBE_WARN_SECONDS', 0.0)
+
+    with caplog.at_level('WARNING'):
+        result = await mod.replica_lag_task({})
+
+    assert result['ok'] is True
+    assert any('查询亚健康' in r.message for r in caplog.records)
 
 
 @pytest.mark.asyncio

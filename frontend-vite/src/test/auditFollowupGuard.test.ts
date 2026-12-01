@@ -56,9 +56,9 @@ describe('AUD-10 useSamplingProject 重入守卫', () => {
 })
 
 describe('AUD-12 移动端 Hero 标签与数据一致', () => {
-  it('DashboardMobile 不再把累计值标成「本月订单」（模板行口径）', () => {
+  it('OverviewMobile 不再把累计值标成「本月订单」（模板行口径）', () => {
     const src = readFileSync(
-      resolve(__dirname, '../mobile/views/dashboard/DashboardMobile.vue'), 'utf-8')
+      resolve(__dirname, '../mobile/views/overview/OverviewMobile.vue'), 'utf-8')
     // 只断言模板行（注释可提及历史标签名）；span 行必须用「累计订单」绑定 total_qty
     expect(/<span>本月订单/.test(src)).toBe(false)
     expect(/<span>累计订单 \{\{ fmtNum\(data\?\.orders\?\.total_qty\) \}\}<\/span>/.test(src)).toBe(true)
