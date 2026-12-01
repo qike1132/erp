@@ -153,18 +153,26 @@ for i in 1 2 3 4 5 6; do curl -sk -w "%{time_total}s\n" -o /dev/null \
 
 ## 10. owner 核验清单（按序执行）
 
-1. **拍板 F1**：A（禁用副本读路径，推荐）还是 B（重启副本）。
-2. **执行 F1**（提权 PowerShell）：
-   - A：编辑 `D:\erp_system\.env`，把 `ASYNC_DATABASE_REPLICA_URL=postgresql+asyncpg://…` 行
-     改为 `ASYNC_DATABASE_REPLICA_URL=`（置空）；
-   - B：`nssm restart postgresql-replica`；
-   - 然后（两案都需要）重启后端使生效：桌面 ASCII 自提权 bat 重启 erp-prod
-     （§6.1-9/10 护栏：重启前 `git status --porcelain` 必须为空、确认 main、
-     重启后 `grep 处理失败 logs/fastapi_*.log`）。
-3. **复测**：用 §8 口径跑冷查询 ×6 + owner 真机冷首屏体验。
-4. **门禁**：本任务代码改动（F2/F3）已过聚焦 pytest + ruff + mypy（记录见 §7）；推送前走
-   `/open-code-review` 评审流程（等 owner 说「推送」）。
-5. **上线**：F2/F3 随下次部署窗口随行（无迁移、无前端构建——本次**不需要 build**）。
+> **执行记录（2026-12-01 13:11 更新）**：owner 已拍板 **F1-A**；`.env` 的
+> `ASYNC_DATABASE_REPLICA_URL` 已置空（字节级定点替换，缩小 91 字节=恰为该行 URL 长度；
+> 改前备份 `_ops/credentials/env_snapshots/.env.20261201_131134_pre_replica_disable.bak`，
+> 回滚=用备份覆盖回 `.env` 再重启 erp-prod）。**待 owner 重启 erp-prod 生效**（清单见下）。
+> F2 已提交 `51991cb2`；F3 代码（replica_lag_task.py + 测试）随并行会话的
+> `aa1aeb39 feat(mobile)` 入库（共享暂存区被其提交卷走，内容已验证、归属记于此说明，
+> 不重写并行提交）；本报告+pitfalls 为 `09135c39`。
+
+1. ~~拍板 F1~~：已定 A。
+2. **重启 erp-prod 使生效**（唯一剩余动作；提权）：
+   - 前置护栏（§6.1-9/10）：`git status --porcelain` 干净、当前在 main
+     （`git rev-parse --abbrev-ref HEAD`）；
+   - 重启：桌面 ASCII 自提权 bat（`nssm restart erp-prod`）；
+   - 重启后核验：`grep "未配置只读副本" logs/fastapi_*.log` 应出现、
+     `grep "只读副本引擎初始化成功" logs/fastapi_*.log` 不应再有新条目；
+     `grep "处理失败\|ImportError" logs/fastapi_*.log` 应无新增。
+3. **复测**：§8 口径冷查询 ×6 + 真机冷首屏（预期 p95<300ms、真机 <1s）。
+4. **门禁/评审**：F2/F3 聚焦 pytest(14 passed)+变异检查+ruff+mypy 全绿；推送前走
+   `/open-code-review` 评审（等 owner 说「推送」）。
+5. 无迁移、无前端 build。
 
 ## 11. 遗留与后续建议
 
