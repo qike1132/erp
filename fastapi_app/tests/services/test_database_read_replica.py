@@ -36,6 +36,16 @@ async def _collect_(gen):
 
 
 class TestGetAsyncReadDbFallback:
+    def test_checkout_timeout_budget_is_300ms(self):
+        """守卫：副本检出预算必须是 0.3s（2026-12-01 /report 3s 停顿诊断 F2）。
+
+        健康副本往返毫秒级（app 冷查询 18ms 实测），预算只该覆盖异常路径；
+        误改回 1.0s 会让副本亚健康时每发检出失败请求白等 1s（当天 unread-count
+        慢请求 3.14s 中含整段 1.0s 探测）。证据与完整链路见
+        docs/2026-12-01-report-first-load-perf-diagnosis.md §7-F2。
+        """
+        assert database._READ_REPLICA_CHECKOUT_TIMEOUT == 0.3
+
     @pytest.mark.asyncio
     async def test_replica_checkout_timeout_falls_back_to_primary(self, monkeypatch, caplog):
         """副本连接检出超时 → 降级主库，并关闭副本会话"""

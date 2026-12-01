@@ -467,7 +467,7 @@ def _init_read_engine():
 
     # 副本池在主池基础上减半（评审 2026-10-10 P0-3）：主池+副本池若各用一份
     # pool_config，峰值 2×(pool_size+max_overflow)×workers 会超 PG
-    # max_connections。副本侧已有 1s 快速失败 + 熔断降级主库（见下方常量），
+    # max_connections。副本侧已有 0.3s 快速失败 + 熔断降级主库（见下方常量），
     # 池减半不损可用性。
     read_pool_config = dict(_pool_config)
     read_pool_config["pool_size"] = max(2, _pool_config["pool_size"] // 2)
@@ -491,8 +491,11 @@ def _init_read_engine():
 
 
 # 只读副本快速失败阈值（秒）：副本不可达/连接池耗尽/断连时，超过该阈值即降级主库
-# （pool_timeout 默认 30s）。正常往返在毫秒级，1s 预算足够宽裕又能在真故障时快速失败。
-_READ_REPLICA_CHECKOUT_TIMEOUT = 1.0
+# （pool_timeout 默认 30s）。正常往返在毫秒级（2026-12-01 实测：健康副本 app 路径冷查询
+# 18ms、psql 新连接 100–230ms 含 TLS/认证；与 cache.py CACHE_TIMEOUT=0.3 对 ms 级操作的
+# 取值口径一致）。1.0s 时代：副本亚健康时每发检出失败请求白等 1s；0.3s 同时让熔断
+# 3 倍速打开，缩短亚健康窗口。
+_READ_REPLICA_CHECKOUT_TIMEOUT = 0.3
 # 连续失败达到该次数即熔断，冷却期内不再逐请求探测副本，直接走主库。
 _READ_REPLICA_FAIL_THRESHOLD = 3
 # 熔断冷却时长（秒）：到期后放行一次探测，成功则复位。
