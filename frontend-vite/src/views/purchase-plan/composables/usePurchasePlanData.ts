@@ -17,7 +17,7 @@ export function getShipmentStatus(quantity: number, shippedQty: number): string 
 export function usePurchasePlanData(y: Ref<number>, m: Ref<number>) {
   // 单次聚合查询替代原 pp-monthly + pp-summary 两个查询
   // 后端完成 rows + sku_summary + sku_date_index + customers 聚合，不传输全量明细
-  const { data: d, isLoading, isFetching, isError, refetch } = useQuery({
+  const { data: d, isLoading, isFetching, isError, isPlaceholderData, refetch } = useQuery({
     queryKey: ['pp-agg', () => y.value, () => m.value],
     queryFn: async () => {
       const res = await planApi.monthlyAggregated({ year: y.value, month: m.value });
@@ -42,5 +42,7 @@ export function usePurchasePlanData(y: Ref<number>, m: Ref<number>) {
   // 不显式告警就会被当成「这个月真的一件都没生产」
   const fifoDegraded = computed(() => d.value?.fifo_degraded === true);
 
-  return { d, isLoading, isFetching, isError, refetch, rows, skuSummary, skuDateIndex, customers, inventoryDegraded, fifoDegraded };
+  // isPlaceholderData：keepPreviousData 窗口期（切月后新数据未到、旧月数据仍挂着）。
+  // 页面据此显示骨架，避免旧月数字顶着新月份头渲染或闪假空态。
+  return { d, isLoading, isFetching, isError, isPlaceholderData, refetch, rows, skuSummary, skuDateIndex, customers, inventoryDegraded, fifoDegraded };
 }

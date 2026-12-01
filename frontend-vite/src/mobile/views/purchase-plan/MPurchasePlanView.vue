@@ -14,42 +14,27 @@
     :class="{ 'm-pull-refreshing': refreshing }"
     :style="pullStyle"
   >
-    <!-- 月份切换；无顶部导航：返回走浏览器右缘右滑 -->
-    <div class="m-monthnav">
-      <button type="button" class="m-month-btn" aria-label="上个月" @click="prevMonth">‹</button>
-      <span class="m-month-label">{{ y }}年{{ m }}月</span>
-      <button type="button" class="m-month-btn" aria-label="下个月" @click="nextMonth">›</button>
-    </div>
+    <!-- 两行吸顶（设计稿 V-C）：月份切换 + 工厂 chips；无顶部导航，返回走浏览器右缘右滑 -->
+    <MPlanTopbar
+      :y="y"
+      :m="m"
+      :chips="factoryChips"
+      :factory="factory"
+      @prev="prevMonth"
+      @next="nextMonth"
+      @update:factory="factory = $event"
+    />
 
-    <!-- 工厂筛选（本地拆分，切换零延迟） -->
-    <div v-if="factoryChips.length > 1" class="m-fchips" role="tablist" aria-label="工厂筛选">
-      <button
-        v-for="chip in factoryChips"
-        :key="chip.value"
-        type="button"
-        class="m-chip"
-        :class="{ 'm-chip-on': factory === chip.value }"
-        role="tab"
-        :aria-selected="factory === chip.value"
-        @click="factory = chip.value"
-      >{{ chip.label }}</button>
-    </div>
-
-    <!-- 降级告警：0 会被当成「真的没货 / 一件没生产」，必须显式说明 -->
-    <div v-if="inventoryDegraded" class="m-degraded" role="alert">
+    <!-- 降级告警：0 会被当成「真的没货 / 一件没生产」，必须显式说明。
+         占位窗口期（切月后新数据未到）不展示旧月的降级标记，避免误导 -->
+    <div v-if="!isPlaceholderData && inventoryDegraded" class="m-degraded" role="alert">
       本次库存数据获取超时，「库存 / 缺口」数字不可信，请稍后刷新重试。
     </div>
-    <div v-if="fifoDegraded" class="m-degraded" role="alert">
+    <div v-if="!isPlaceholderData && fifoDegraded" class="m-degraded" role="alert">
       本次生产进度分配失败，「已生产」显示为 0 不代表真的没生产，请稍后刷新重试。
     </div>
 
-    <!-- 一行信息条（本月口径） -->
-    <div v-if="!isLoading && rows.length" class="m-info">
-      <span>本月 <b>{{ fmtNum(kpi.planQty) }}</b> 件 · {{ kpi.planDays }} 天 · {{ kpi.custN }} 客户</span>
-      <span v-if="kpi.peakQty > 0">峰值 {{ kpi.peakDay }} 日 {{ fmtNum(kpi.peakQty) }} 件</span>
-    </div>
-
-    <!-- 错误横幅 -->
+    <!-- 错误横幅（isError 时只显示它，不与空态/月历同屏） -->
     <div v-if="isError" class="m-error-banner" role="alert">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <circle cx="12" cy="12" r="10" />
@@ -60,8 +45,8 @@
       <button type="button" class="m-error-retry" @click="onRefresh">重试</button>
     </div>
 
-    <!-- 加载骨架 -->
-    <template v-if="isLoading && !rows.length">
+    <!-- 加载骨架（含 keepPreviousData 窗口期：切月后旧月数据不顶着新月份头渲染） -->
+    <template v-if="showSkeleton">
       <div v-for="i in 4" :key="'sk-' + i" class="m-skeleton">
         <div class="m-skel-line" />
         <div class="m-skel-line short" />
@@ -79,8 +64,20 @@
       <p>{{ y }}年{{ m }}月暂无排产</p>
     </div>
 
-    <!-- 按日期的排产列表（有数据且非错误；isError 时由上方错误横幅独显） -->
-    <MPlanDayList v-else-if="!isError" :rows="rows" />
+    <!-- V-C：紧凑 KPI 条 + 月历 + 选中日详情（有数据且非错误） -->
+    <template v-else-if="!isError">
+      <MPlanKpiSlim :plan-qty="kpi.planQty" :month-pct="kpi.monthPct" :meta="kpiMeta" />
+
+      <MPlanCalendar
+        :y="y"
+        :m="m"
+        :rows="rows"
+        :selected="selectedDate"
+        @select="selectedDate = $event"
+      />
+
+      <MPlanDayDetail v-if="selectedRow" :row="selectedRow" />
+    </template>
   </div>
 </template>
 
@@ -88,18 +85,24 @@
 import { computed, ref, watch } from 'vue'
 import { usePurchasePlanData } from '@/views/purchase-plan/composables/usePurchasePlanData'
 import { useFactorySplit, type FactoryFilter } from '@/views/purchase-plan/composables/useFactorySplit'
+import { daysFromToday, startOfToday, todayIso } from '@/views/purchase-plan/components/dayStatus'
+import { formatNumber } from '@/utils/format'
 import { useMobilePullRefresh } from '@/mobile/composables/useMobilePullRefresh'
-import MPlanDayList from './components/MPlanDayList.vue'
+import MPlanTopbar from './components/MPlanTopbar.vue'
+import MPlanKpiSlim from './components/MPlanKpiSlim.vue'
+import MPlanCalendar from './components/MPlanCalendar.vue'
+import MPlanDayDetail from './components/MPlanDayDetail.vue'
 import type { Row } from '@/views/purchase-plan/components/types'
 
 /**
- * 移动端采购计划（/purchase-plan）：月度排产的密集日期列表。
+ * 移动端采购计划（/purchase-plan）：设计稿 V-C「月历总览 + 当日详情」。
  *
  * 数据层复用 PC 端 usePurchasePlanData（后端 monthly-aggregated 单次聚合，
  * 含 rows / customers / 降级标记）与 useFactorySplit（工厂本地拆分），
- * FIFO 生产口径与 PC 完全一致；展示层按移动端重排（无头部统一形态：
- * 返回走浏览器右缘右滑，刷新走下拉）：
- * 月份切换 + 工厂 chips + 一行信息条 + 日期卡片（延期/临期/完成标记走 PC 的 dayMarkFor）。
+ * FIFO 生产口径与 PC 完全一致；展示层按移动端重排：
+ * 两行吸顶（月份 + 工厂 chips）+ 紧凑 KPI 条 + 月历（今天环 / 峰标 / 件数万简写）
+ * + 选中日详情卡（件数 hero + 客户 + 进度）。状态语义：loading 无数据→骨架、
+ * isError→仅错误横幅、无数据→空态、有数据→KPI+月历+详情。
  */
 const t = new Date()
 const y = ref(t.getFullYear())
@@ -116,7 +119,7 @@ function nextMonth() {
 }
 
 const {
-  isLoading, isError, refetch,
+  isLoading, isError, isPlaceholderData, refetch,
   rows: rawRows, customers: rawCustomers,
   inventoryDegraded, fifoDegraded,
 } = usePurchasePlanData(y, m)
@@ -145,20 +148,62 @@ watch(availableFactories, (list) => {
   if (factory.value !== 'all' && !list.includes(factory.value)) factory.value = 'all'
 })
 
-function fmtNum(n: number): string {
-  return Number(n || 0).toLocaleString('zh-CN')
-}
+/** keepPreviousData 窗口期也走骨架：切月后旧月数据仍挂着时，不让它顶着新月份头渲染/闪假空态 */
+const showSkeleton = computed(() =>
+  !isError.value && (isPlaceholderData.value || (isLoading.value && !rows.value.length)),
+)
 
 const kpi = computed(() => {
-  const peak = rows.value.reduce<Row | null>((acc, r) => (!acc || r.totalQty > acc.totalQty ? r : acc), null)
+  const list = rows.value
+  const planQty = list.reduce((n, r) => n + r.totalQty, 0)
+  // 月度已产 = 按件数加权的日进度（与设计稿 60% 口径一致）
+  const producedQty = list.reduce((n, r) => n + r.totalQty * (r._producedPct / 100), 0)
+  const peak = list.reduce<Row | null>((acc, r) => (!acc || r.totalQty > acc.totalQty ? r : acc), null)
   return {
-    planQty: rows.value.reduce((n, r) => n + r.totalQty, 0),
-    planDays: rows.value.length,
-    custN: new Set(rows.value.flatMap((r) => r.customerNames)).size,
+    planQty,
+    planDays: list.length,
+    custN: new Set(list.flatMap((r) => r.customerNames)).size,
+    monthPct: planQty > 0 ? Math.round((producedQty / planQty) * 100) : 0,
     peakDay: peak ? Number(peak.date.slice(8)) : 0,
     peakQty: peak ? peak.totalQty : 0,
   }
 })
+
+const kpiMeta = computed(() => {
+  const parts = [`${kpi.value.planDays} 个排产日`, `${kpi.value.custN} 客户`]
+  if (kpi.value.peakQty > 0) parts.push(`峰值 ${kpi.value.peakDay}日 ${formatNumber(kpi.value.peakQty)} 件`)
+  return parts.join(' · ')
+})
+
+/** 默认选中：今天（若本月今天有排产），否则距今天最近的排产日（同距取较早者） */
+function defaultDate(list: Row[]): string {
+  if (!list.length) return ''
+  const today = todayIso()
+  if (list.some((r) => r.date === today)) return today
+  const todayMs = startOfToday()
+  let best = ''
+  let bestDiff = Number.POSITIVE_INFINITY
+  for (const r of list) {
+    const diff = Math.abs(daysFromToday(r.date, todayMs))
+    if (diff < bestDiff || (diff === bestDiff && r.date < best)) {
+      bestDiff = diff
+      best = r.date
+    }
+  }
+  return best
+}
+
+const selectedDate = ref('')
+const selectedRow = computed<Row | null>(
+  () => rows.value.find((r) => r.date === selectedDate.value) ?? null,
+)
+
+// 切月 / 切工厂后按设计口径重选默认日
+watch([y, m, factory], () => { selectedDate.value = defaultDate(rows.value) })
+// 数据到达或刷新：仅当选中日已不存在时重选（下拉刷新不重置用户点选）
+watch(rows, (list) => {
+  if (!list.some((r) => r.date === selectedDate.value)) selectedDate.value = defaultDate(list)
+}, { immediate: true })
 
 // 下拉刷新：vue-query keepPreviousData 保留旧数据，不闪骨架
 const { refreshing, pullDistance, pullStyle, pullText } = useMobilePullRefresh('.m-plan', onRefresh)
@@ -167,8 +212,8 @@ const { refreshing, pullDistance, pullStyle, pullText } = useMobilePullRefresh('
 <style scoped>
 .m-plan {
   min-height: 100%;
-  background: #f5f5f7;
-  padding: calc(var(--m-safe-top, 0px) + 12px) 16px calc(var(--m-safe-bottom, 0px) + 24px);
+  background: var(--m-bg-deep, #f5f5f7);
+  padding: 0 16px calc(var(--m-safe-bottom, 0px) + 24px);
   box-sizing: border-box;
   transition: transform 0.25s var(--m-ease-out);
   will-change: transform;
@@ -209,125 +254,54 @@ const { refreshing, pullDistance, pullStyle, pullText } = useMobilePullRefresh('
   to { transform: rotate(360deg); }
 }
 
-/* ---------- 月份切换 ---------- */
-.m-monthnav {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-}
-.m-month-btn {
-  width: 40px;
-  height: 36px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.9);
-  color: var(--m-accent, #0071e3);
-  font-size: 22px;
-  line-height: 1;
-  cursor: pointer;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
-  -webkit-tap-highlight-color: transparent;
-}
-.m-month-btn:active { transform: scale(0.92); }
-.m-month-btn:focus-visible { outline: 2px solid var(--m-accent, #0071e3); outline-offset: 2px; }
-.m-month-label {
-  font-size: var(--m-font-title, 16px);
-  font-weight: 700;
-  color: #1d1d1f;
-  font-variant-numeric: tabular-nums;
-  min-width: 96px;
-  text-align: center;
-}
-
-/* ---------- 工厂 chips ---------- */
-.m-fchips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
-}
-.m-chip {
-  padding: 7px 16px;
-  font-size: var(--m-font-body-sm, 13px);
-  font-weight: 500;
-  font-family: inherit;
-  color: #3a3a3c;
-  background: rgba(255, 255, 255, 0.8);
-  border: none;
-  border-radius: 999px;
-  cursor: pointer;
-  white-space: nowrap;
-  -webkit-tap-highlight-color: transparent;
-  transition: background 0.15s var(--m-ease-smooth), color 0.15s var(--m-ease-smooth);
-}
-.m-chip:active { transform: scale(0.96); }
-.m-chip:focus-visible { outline: 2px solid var(--m-accent, #0071e3); outline-offset: 2px; }
-.m-chip-on {
-  color: #ffffff;
-  background: var(--m-accent, #0071e3);
-}
-
 /* ---------- 降级告警 / 错误横幅 ---------- */
 .m-degraded {
-  margin-top: 12px;
+  margin-top: 10px;
   padding: 10px 14px;
   background: var(--m-warning-light, #fef3c7);
   color: var(--m-warning-dark, #92400e);
   border-radius: 12px;
   font-size: var(--m-font-body-sm, 13px);
   font-weight: 500;
+  line-height: 1.45;
 }
 .m-error-banner {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 12px;
-  padding: 12px 14px;
+  margin-top: 10px;
+  padding: 10px 14px;
   background: #fef2f2;
   border-radius: 14px;
   color: #dc2626;
 }
 .m-error-banner svg { width: 18px; height: 18px; flex-shrink: 0; }
-.m-error-text { flex: 1; font-size: 13px; font-weight: 500; }
+.m-error-text {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .m-error-retry {
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 14px;
   background: #dc2626;
   color: #fff;
   border: none;
   border-radius: 9px;
-  padding: 6px 14px;
   font-size: var(--fs-caption, 12px);
   font-weight: 600;
   cursor: pointer;
-}
-
-/* ---------- 一行信息条 ---------- */
-.m-info {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 12px;
-  padding: 10px 14px;
-  background: rgba(255, 255, 255, 0.9);
-  border-radius: 12px;
-  font-size: var(--m-font-body-sm, 13px);
-  color: #3a3a3c;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
-}
-.m-info b {
-  color: var(--m-accent, #0071e3);
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 
 /* ---------- 骨架 ---------- */
 .m-skeleton {
-  margin-top: 12px;
+  margin-top: 10px;
   background: #ffffff;
   border-radius: 16px;
   padding: 16px;
@@ -343,27 +317,21 @@ const { refreshing, pullDistance, pullStyle, pullText } = useMobilePullRefresh('
 }
 .m-skel-line.short { width: 55%; margin-bottom: 0; }
 
-/* ---------- 日期列表（子组件根元素，顶部留白由父级给） ---------- */
-.m-day-list {
-  margin-top: 12px;
-}
-
 /* ---------- 空态 ---------- */
 .m-empty {
   text-align: center;
   padding: 64px 0 32px;
-  color: #aeaeb2;
+  color: var(--m-text-tertiary, #aeaeb2);
 }
 .m-empty svg { width: 40px; height: 40px; opacity: 0.5; }
 .m-empty p {
   margin: 10px 0 0;
   font-size: var(--m-font-body-sm, 13px);
-  color: #86868b;
+  color: var(--m-text-secondary, #86868b);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .m-plan { transition: none; }
-  .m-chip, .m-month-btn { transition: none; }
   .m-skel-line { animation: none; }
   .m-pull { transition: none; }
 }

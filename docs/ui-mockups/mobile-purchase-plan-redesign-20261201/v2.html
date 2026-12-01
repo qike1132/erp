@@ -1,0 +1,1328 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="light" />
+<title>移动端生产计划 · UI 优化效果图 v2 · 2026-12-01</title>
+<style>
+  /* ============================================================
+     设计稿说明（v2）：
+     - 仅使用 frontend-vite/src/styles/mobile-tokens.css 现有 token，
+       不引入任何新颜色；
+     - 左「现行样式」严格复刻 MPurchasePlanView.vue / MPlanDayList.vue
+       当前样式；右「优化后 v2」为建议方案，数据完全相同；
+     - v1 存档见同目录 v1.html；
+     - 示意图以「今天 = 2026-12-15」绘制状态标记（5日已完成、18日临期3天），
+       实际运行由 dayStatus.dayMarkFor 判定。
+     ============================================================ */
+  :root {
+    color-scheme: light;
+
+    /* 页面（手机外框之外） */
+    --page-bg: #e9e9ee;
+
+    /* 映射自 mobile-tokens.css */
+    --m-bg-deep: #F5F5F7;
+    --m-surface: #FFFFFF;
+    --m-text-primary: #1D1D1F;
+    --m-text-secondary: #86868B;
+    --m-text-tertiary: #AEAEB2;
+    --m-text-body: #3A3A3C;
+    --m-text-muted: #6E6E73;
+    --m-accent: #0071E3;
+    --m-accent-red: #FF3B30;
+    --m-accent-green: #34C759;
+    --m-warning: #F59E0B;
+    --m-warning-light: #FEF3C7;
+    --m-warning-dark: #92400E;
+    --m-success-light: #DCFCE7;
+    --m-success-dark: #15803D;
+    --m-hairline: rgba(60, 60, 67, 0.18);
+    --m-hairline-soft: rgba(0, 0, 0, 0.06);
+    --m-shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.03);
+
+    --font-stack: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--page-bg);
+    color: var(--m-text-primary);
+    font-family: var(--font-stack);
+    -webkit-font-smoothing: antialiased;
+    padding: 40px 24px 72px;
+  }
+
+  /* ================= 页面头部 ================= */
+  .page-head { max-width: 900px; margin: 0 auto 30px; }
+  .page-head .kicker {
+    margin: 0 0 8px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--m-text-secondary);
+  }
+  .page-head h1 {
+    margin: 0 0 8px;
+    font-size: 24px;
+    font-weight: 800;
+    letter-spacing: 0.2px;
+    line-height: 1.3;
+  }
+  .page-head .sub {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.7;
+    color: #5f5f66;
+  }
+
+  /* ================= 双机位舞台 ================= */
+  .stage {
+    display: flex;
+    gap: 48px;
+    justify-content: center;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    max-width: 980px;
+    margin: 0 auto;
+  }
+  .phone-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+  }
+  .phone-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    font-size: 14px;
+    font-weight: 700;
+    color: #3a3a3c;
+  }
+  .badge {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--m-accent);
+    background: rgba(0, 113, 227, 0.08);
+    padding: 2px 8px;
+    border-radius: 999px;
+  }
+  .badge--before { color: #6e6e73; background: rgba(0, 0, 0, 0.05); }
+  .phone-caption {
+    margin: 0;
+    max-width: 390px;
+    font-size: 12px;
+    line-height: 1.6;
+    color: #77777e;
+    text-align: center;
+  }
+  .phone-actions { display: flex; gap: 10px; }
+  .demo-btn {
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--m-accent);
+    background: rgba(255, 255, 255, 0.92);
+    border: 0.5px solid rgba(0, 0, 0, 0.08);
+    border-radius: 999px;
+    padding: 8px 16px;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .demo-btn:active { transform: scale(0.97); }
+  .demo-btn:focus-visible { outline: 2px solid var(--m-accent); outline-offset: 2px; }
+
+  /* ================= 手机外框 ================= */
+  .phone {
+    position: relative;
+    width: 390px;
+    height: 844px;
+    background: var(--m-bg-deep);
+    border-radius: 44px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    box-shadow:
+      0 0 0 1px rgba(0, 0, 0, 0.06),
+      0 28px 60px -12px rgba(0, 0, 0, 0.18),
+      0 8px 20px -8px rgba(0, 0, 0, 0.12);
+  }
+  .statusbar {
+    flex: 0 0 54px;
+    padding: 16px 26px 0;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    font-variant-numeric: tabular-nums;
+    color: var(--m-text-primary);
+  }
+  .statusbar .right { display: inline-flex; align-items: center; gap: 6px; }
+  .statusbar svg { display: block; }
+  .screen {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: none;
+    overscroll-behavior: contain;
+  }
+  .screen::-webkit-scrollbar { display: none; }
+
+  /* ================= 页面基础（两稿共用） ================= */
+  .m-plan {
+    min-height: 100%;
+    background: var(--m-bg-deep);
+    padding: 12px 16px 24px;
+  }
+
+  /* ---- 月份切换 ---- */
+  .m-monthnav {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+  }
+  .m-month-btn {
+    width: 40px;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.9);
+    color: var(--m-accent);
+    font-size: 22px;
+    line-height: 1;
+    font-family: inherit;
+    cursor: pointer;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+    -webkit-tap-highlight-color: transparent;
+  }
+  .m-month-btn:active { transform: scale(0.92); }
+  .m-month-btn:focus-visible { outline: 2px solid var(--m-accent); outline-offset: 2px; }
+  .m-month-btn svg { width: 20px; height: 20px; }
+  .m-month-label {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--m-text-primary);
+    font-variant-numeric: tabular-nums;
+    min-width: 96px;
+    text-align: center;
+  }
+
+  /* ---- 工厂 chips ---- */
+  .m-fchips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .m-chip {
+    padding: 7px 16px;
+    font-size: 13px;
+    font-weight: 500;
+    font-family: inherit;
+    color: var(--m-text-body);
+    background: rgba(255, 255, 255, 0.8);
+    border: none;
+    border-radius: 999px;
+    cursor: pointer;
+    white-space: nowrap;
+    -webkit-tap-highlight-color: transparent;
+    transition: background 0.15s cubic-bezier(0.25, 0.1, 0.25, 1), color 0.15s cubic-bezier(0.25, 0.1, 0.25, 1);
+  }
+  .m-chip:active { transform: scale(0.96); }
+  .m-chip:focus-visible { outline: 2px solid var(--m-accent); outline-offset: 2px; }
+  .m-chip-on { color: #ffffff; background: var(--m-accent); }
+
+  /* ---- 一行信息条（现行） ---- */
+  .m-info {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 12px;
+    padding: 10px 14px;
+    background: rgba(255, 255, 255, 0.9);
+    border-radius: 12px;
+    font-size: 13px;
+    color: var(--m-text-body);
+    box-shadow: var(--m-shadow-soft);
+  }
+  .m-info b {
+    color: var(--m-accent);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ---- 日期卡片（现行） ---- */
+  .m-day-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .m-day {
+    display: flex;
+    gap: 14px;
+    background: #ffffff;
+    border-radius: 16px;
+    padding: 14px 16px;
+    border: 0.5px solid rgba(0, 0, 0, 0.04);
+    box-shadow: var(--m-shadow-soft);
+  }
+  .m-day-date {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    flex-shrink: 0;
+    min-width: 44px;
+  }
+  .m-day-num {
+    font-size: 26px;
+    font-weight: 800;
+    color: var(--m-text-primary);
+    line-height: 1.1;
+    letter-spacing: -0.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .m-day-wk {
+    font-size: 12px;
+    color: var(--m-text-secondary);
+    margin-top: 2px;
+  }
+  .m-day-body { flex: 1; min-width: 0; }
+  .m-day-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .m-day-qty {
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--m-text-primary);
+    letter-spacing: -0.3px;
+    font-variant-numeric: tabular-nums;
+  }
+  .m-day-qty i {
+    font-style: normal;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--m-text-secondary);
+    margin-left: 1px;
+  }
+  .m-day-mark {
+    font-size: 12px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .m-day-mark--st-r { color: var(--m-accent-red); background: rgba(255, 59, 48, 0.1); }
+  .m-day-mark--st-a { color: var(--m-warning-dark); background: var(--m-warning-light); }
+  .m-day-mark--st-g { color: var(--m-success-dark); background: var(--m-success-light); }
+  .m-day-cust {
+    margin: 4px 0 0;
+    font-size: 13px;
+    color: var(--m-text-muted);
+    line-height: 1.35;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .m-day-prog {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .m-day-prog-track {
+    flex: 1;
+    height: 5px;
+    border-radius: 999px;
+    background: #e5e5ea;
+    overflow: hidden;
+  }
+  .m-day-prog-fill {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--m-accent);
+  }
+  .m-day-prog-fill.is-done { background: var(--m-accent-green); }
+  .m-day-pct {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--m-text-secondary);
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+  }
+  .m-day-pct.is-done { color: var(--m-success-dark); font-weight: 600; }
+
+  /* ---- 空态（两稿共用） ---- */
+  .m-empty {
+    display: none;
+    text-align: center;
+    padding: 64px 0 32px;
+    color: var(--m-text-tertiary);
+  }
+  .m-empty svg { width: 40px; height: 40px; opacity: 0.5; }
+  .m-empty p {
+    margin: 10px 0 0;
+    font-size: 13px;
+    color: var(--m-text-secondary);
+  }
+  .m-plan.is-empty-month .m-fchips,
+  .m-plan.is-empty-month .m-info,
+  .m-plan.is-empty-month .m-kpi,
+  .m-plan.is-empty-month .m-dist,
+  .m-plan.is-empty-month .m-list { display: none; }
+  .m-plan.is-empty-month .m-empty { display: block; }
+
+  /* ============================================================
+     优化后 v2（.m-plan--after）
+     ============================================================ */
+
+  /* ---- 吸顶头部：月份 + 工厂 ---- */
+  .m-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    margin: 0 -16px;
+    padding: 4px 16px 8px;
+    background: rgba(245, 245, 247, 0.86);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    backdrop-filter: blur(20px) saturate(180%);
+    border-bottom: 0.5px solid transparent;
+    transition: border-color 0.2s ease;
+  }
+  .m-topbar.is-stuck { border-bottom-color: var(--m-hairline); }
+
+  /* 触控目标 ≥ 40px：月份按钮 40×40（现行 40×36，头部高度收紧） */
+  .m-plan--after .m-month-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+  }
+
+  /* 工厂 chips：40px 高、单行横向滑动；数据相同时不显示角标 */
+  .m-plan--after .m-fchips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin-top: 6px;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .m-plan--after .m-fchips::-webkit-scrollbar { display: none; }
+  .m-plan--after .m-chip {
+    min-height: 40px;
+    display: inline-flex;
+    align-items: center;
+    padding: 0 16px;
+    flex-shrink: 0;
+  }
+
+  /* ---- KPI 卡：计划 / 排产日 / 客户 + 本月已产 + 峰值/风险 ---- */
+  .m-kpi {
+    margin-top: 10px;
+    background: #ffffff;
+    border-radius: 16px;
+    border: 0.5px solid rgba(0, 0, 0, 0.04);
+    box-shadow: var(--m-shadow-soft);
+    overflow: hidden;
+  }
+  .m-kpi-main {
+    display: flex;
+    align-items: stretch;
+    padding: 12px 2px 10px;
+  }
+  .m-kpi-main > div + div { border-left: 0.5px solid var(--m-hairline); }
+  .m-kpi-hero {
+    flex: 1.35;
+    min-width: 0;
+    padding: 0 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .m-kpi-cell {
+    flex: 1;
+    min-width: 0;
+    padding: 0 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .m-kpi-l {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--m-text-secondary);
+    white-space: nowrap;
+  }
+  .m-kpi-hero-v,
+  .m-kpi-v {
+    display: flex;
+    align-items: baseline;
+    gap: 2px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .m-kpi-hero-v b {
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: -0.4px;
+    line-height: 1.15;
+    color: var(--m-text-primary);
+  }
+  .m-kpi-v b {
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: -0.2px;
+    line-height: 1.25;
+    color: var(--m-text-primary);
+  }
+  .m-kpi-hero-v i,
+  .m-kpi-v i {
+    font-style: normal;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--m-text-secondary);
+  }
+  /* 本月已产：按件数加权的月度完成率 */
+  .m-kpi-prog {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 16px 11px;
+    border-top: 0.5px solid rgba(60, 60, 67, 0.12);
+  }
+  .m-kpi-prog-l {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--m-text-secondary);
+    white-space: nowrap;
+  }
+  .m-kpi-prog-v {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--m-text-primary);
+    font-variant-numeric: tabular-nums;
+  }
+  .m-kpi-prog-track {
+    flex: 1;
+    height: 5px;
+    border-radius: 999px;
+    background: #e5e5ea;
+    overflow: hidden;
+  }
+  .m-kpi-prog-track i {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--m-accent);
+  }
+  .m-kpi-sub {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 16px;
+    border-top: 0.5px solid rgba(60, 60, 67, 0.12);
+    font-size: 12px;
+    color: var(--m-text-secondary);
+    white-space: nowrap;
+  }
+  .m-kpi-sub b {
+    font-weight: 600;
+    color: var(--m-text-body);
+    font-variant-numeric: tabular-nums;
+  }
+  .m-kpi-risk {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 600;
+    color: var(--m-warning-dark);
+  }
+  .m-kpi-risk .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 2px;
+    background: var(--m-warning);
+    flex-shrink: 0;
+  }
+
+  /* ---- 本月排产分布：31 天等宽条形，按件数编码 ---- */
+  .m-dist {
+    margin-top: 10px;
+    background: #ffffff;
+    border-radius: 16px;
+    border: 0.5px solid rgba(0, 0, 0, 0.04);
+    box-shadow: var(--m-shadow-soft);
+    padding: 12px 16px 10px;
+  }
+  .m-dist-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+  .m-dist-head .t {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--m-text-body);
+  }
+  .m-dist-cap {
+    font-size: 10px;
+    color: var(--m-text-tertiary);
+  }
+  .m-dist-bars {
+    display: flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 40px;
+    margin-top: 10px;
+    border-bottom: 0.5px solid #e5e5ea;
+  }
+  .m-dist-slot {
+    position: relative;
+    flex: 1;
+    height: 100%;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+  }
+  .m-dist-bar {
+    width: 6px;
+    border-radius: 2px 2px 0 0;
+    background: var(--m-accent);
+  }
+  .m-dist-slot.is-today::before {
+    content: '';
+    position: absolute;
+    top: 2px;
+    bottom: 0;
+    left: 50%;
+    width: 1px;
+    background: rgba(0, 113, 227, 0.15);
+    transform: translateX(-50%);
+  }
+  .m-dist-slot.is-today::after {
+    content: '';
+    position: absolute;
+    bottom: -2.5px;
+    left: 50%;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--m-accent);
+    transform: translateX(-50%);
+  }
+  .m-dist-axis {
+    position: relative;
+    height: 14px;
+    margin-top: 4px;
+    font-size: 10px;
+    color: var(--m-text-tertiary);
+  }
+  .m-dist-axis .l { position: absolute; left: 0; top: 0; }
+  .m-dist-axis .r { position: absolute; right: 0; top: 0; }
+  .m-dist-axis .today-lbl {
+    position: absolute;
+    left: 46.7%;
+    top: 0;
+    transform: translateX(-50%);
+    font-weight: 600;
+    color: var(--m-accent);
+    white-space: nowrap;
+  }
+
+  /* ---- 日期列表：左日期轨（时间线）+ 单容器分组行 ---- */
+  .m-list {
+    margin-top: 10px;
+    background: #ffffff;
+    border-radius: 16px;
+    border: 0.5px solid rgba(0, 0, 0, 0.04);
+    box-shadow: var(--m-shadow-soft);
+    overflow: hidden;
+  }
+  .m-row {
+    position: relative;
+    display: flex;
+    padding: 13px 16px;
+  }
+  .m-row + .m-row,
+  .m-row + .m-today-row,
+  .m-today-row + .m-row { border-top: 0.5px solid rgba(60, 60, 67, 0.12); }
+  /* 时间线竖轨：首行从首个节点起、末行到末个节点止 */
+  .m-row::before,
+  .m-today-row::before {
+    content: '';
+    position: absolute;
+    left: 22px;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: #e5e5ea;
+  }
+  .m-row:first-child::before { top: 27px; }
+  .m-row:last-child::before { bottom: calc(100% - 28px); }
+  .m-row-date {
+    position: relative;
+    width: 44px;
+    margin-left: 12px;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  /* 日期节点：对齐大号日号的视觉中心（竖轨中心 22.5px） */
+  .m-row-date::before {
+    content: '';
+    position: absolute;
+    left: -5.5px;
+    top: 25px;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--m-text-tertiary);
+    transform: translateX(-50%);
+  }
+  .m-row-body { flex: 1; min-width: 0; }
+  .m-row-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  /* 字号/字重节奏：日号 26/800 > KPI 主数 22/800 > 行内件数 19/700 > 副值 17/700 > 客户 13/400 */
+  .m-plan--after .m-day-qty { font-size: 19px; }
+  .m-plan--after .m-day-prog-track { height: 6px; }
+  .m-plan--after .m-day-pct { font-size: 12px; }
+
+  /* 「今天」并入时间线：主色节点 + 与正文左对齐的标签 */
+  .m-today-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    padding: 7px 16px 7px 86px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--m-text-secondary);
+    white-space: nowrap;
+  }
+  .m-today-row .m-row-dot {
+    position: absolute;
+    left: 22.5px;
+    top: 50%;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--m-accent);
+    transform: translate(-50%, -50%);
+  }
+
+  /* ---- 滚动吸顶演示用隐藏占位：上方滚出区 + 底部撑高，均不可见 ---- */
+  .demo-spacer { display: none; height: 300px; }
+  .m-plan--after.demo-on { padding-bottom: 424px; }
+
+  /* ================= 设计说明区 ================= */
+  .notes { max-width: 900px; margin: 56px auto 0; }
+  .notes h2 {
+    margin: 0 0 14px;
+    font-size: 18px;
+    font-weight: 800;
+    letter-spacing: 0.2px;
+  }
+  .notes h2 + .notes-lead {
+    margin: -6px 0 16px;
+    font-size: 12px;
+    color: var(--m-text-secondary);
+    line-height: 1.6;
+  }
+  .note-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .note-card {
+    background: #ffffff;
+    border-radius: 14px;
+    padding: 16px 18px;
+    border: 0.5px solid rgba(0, 0, 0, 0.05);
+    box-shadow: var(--m-shadow-soft);
+  }
+  .note-card--wide { grid-column: 1 / -1; }
+  .note-card h3 {
+    margin: 0 0 6px;
+    font-size: 14px;
+    font-weight: 700;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .note-card h3 .no {
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--m-accent);
+  }
+  .note-card p {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.65;
+    color: #55555c;
+  }
+  .note-card .where {
+    margin-top: 8px;
+    font-size: 11px;
+    line-height: 1.6;
+    color: var(--m-text-secondary);
+  }
+  .decision-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .decision-list li {
+    font-size: 13px;
+    line-height: 1.65;
+    color: #55555c;
+  }
+  .decision-list b {
+    display: block;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--m-text-primary);
+    margin-bottom: 2px;
+  }
+  .notes .foot {
+    margin: 18px 0 0;
+    font-size: 12px;
+    line-height: 1.7;
+    color: var(--m-text-secondary);
+  }
+  @media (max-width: 820px) {
+    .note-grid { grid-template-columns: 1fr; }
+    .note-card--wide { grid-column: auto; }
+    .stage { gap: 36px; }
+  }
+  @media (max-width: 460px) {
+    body { padding: 24px 8px 48px; }
+    .phone { width: calc(100vw - 16px); max-width: 390px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="page-head">
+  <p class="kicker">滨发协同系统 · 移动端 /purchase-plan · 2026-12-01 · v2</p>
+  <h1>生产计划（采购计划）移动端 UI 优化效果图 v2</h1>
+  <p class="sub">
+    只读设计稿：不修改任何源码。左右两部手机使用同一组数据（2026年12月：48,262 件 · 3 个排产日 · 2 客户），
+    仅展示层方案不同；本稿按「数据正常显示」绘制。示意图以「今天 = 12月15日」呈现状态标记；v1 存档见同目录 v1.html。
+  </p>
+</header>
+
+<main class="stage">
+
+  <!-- ======================= 左：现行样式 ======================= -->
+  <section class="phone-col">
+    <h2 class="phone-title"><span class="badge badge--before">当前</span>现行样式</h2>
+    <div class="phone" data-phone="before">
+      <div class="statusbar" aria-hidden="true">
+        <span>9:41</span>
+        <span class="right">
+          <svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="7.5" width="3" height="4.5" rx="0.8"/><rect x="5" y="5.5" width="3" height="6.5" rx="0.8"/><rect x="10" y="3" width="3" height="9" rx="0.8"/><rect x="15" y="0" width="3" height="12" rx="0.8"/></svg>
+          <svg width="17" height="12" viewBox="0 0 17 12" fill="currentColor"><path d="M8.5 11.6 6.8 9.7a2.5 2.5 0 0 1 3.4 0l-1.7 1.9z"/><path d="M4.7 7.4 3.1 5.7a7.7 7.7 0 0 1 10.8 0L12.3 7.4a5.4 5.4 0 0 0-7.6 0z" opacity="0.92"/><path d="M1.4 3.8 0.1 2.4a12 12 0 0 1 16.8 0l-1.3 1.4a10.2 10.2 0 0 0-14.2 0z" opacity="0.78"/></svg>
+          <svg width="26" height="12" viewBox="0 0 26 12" fill="none"><rect x="0.5" y="0.5" width="22" height="11" rx="3" stroke="currentColor" opacity="0.4"/><rect x="2" y="2" width="16" height="8" rx="1.6" fill="currentColor"/><rect x="24" y="4" width="1.5" height="4" rx="0.75" fill="currentColor" opacity="0.4"/></svg>
+        </span>
+      </div>
+      <div class="screen">
+        <div class="m-plan m-plan--before" data-plan>
+          <!-- 月份切换 -->
+          <div class="m-monthnav">
+            <button type="button" class="m-month-btn" data-nav="prev" aria-label="上个月">‹</button>
+            <span class="m-month-label">2026年12月</span>
+            <button type="button" class="m-month-btn" data-nav="next" aria-label="下个月">›</button>
+          </div>
+
+          <!-- 工厂筛选 -->
+          <div class="m-fchips" role="tablist" aria-label="工厂筛选">
+            <button type="button" class="m-chip m-chip-on" role="tab" aria-selected="true">全部</button>
+            <button type="button" class="m-chip" role="tab" aria-selected="false">东莞</button>
+          </div>
+
+          <!-- 一行信息条 -->
+          <div class="m-info">
+            <span>本月 <b>48,262</b> 件 · 3 天 · 2 客户</span>
+            <span>峰值 27 日 26,562 件</span>
+          </div>
+
+          <!-- 日期卡片列表 -->
+          <div class="m-day-list">
+            <article class="m-day">
+              <div class="m-day-date">
+                <span class="m-day-num">5</span>
+                <span class="m-day-wk">周六</span>
+              </div>
+              <div class="m-day-body">
+                <div class="m-day-top">
+                  <span class="m-day-qty">10,200 <i>件</i></span>
+                  <span class="m-day-mark m-day-mark--st-g">✓ 完成</span>
+                </div>
+                <p class="m-day-cust">恒辉家居（东莞）有限公司</p>
+                <div class="m-day-prog">
+                  <div class="m-day-prog-track"><i class="m-day-prog-fill is-done" style="width:100%"></i></div>
+                  <span class="m-day-pct">已产 100%</span>
+                </div>
+              </div>
+            </article>
+
+            <article class="m-day">
+              <div class="m-day-date">
+                <span class="m-day-num">18</span>
+                <span class="m-day-wk">周五</span>
+              </div>
+              <div class="m-day-body">
+                <div class="m-day-top">
+                  <span class="m-day-qty">11,500 <i>件</i></span>
+                  <span class="m-day-mark m-day-mark--st-a">临期 3天</span>
+                </div>
+                <p class="m-day-cust">恒辉家居（东莞）有限公司、金富丽</p>
+                <div class="m-day-prog">
+                  <div class="m-day-prog-track"><i class="m-day-prog-fill" style="width:68%"></i></div>
+                  <span class="m-day-pct">已产 68%</span>
+                </div>
+              </div>
+            </article>
+
+            <article class="m-day">
+              <div class="m-day-date">
+                <span class="m-day-num">27</span>
+                <span class="m-day-wk">周日</span>
+              </div>
+              <div class="m-day-body">
+                <div class="m-day-top">
+                  <span class="m-day-qty">26,562 <i>件</i></span>
+                </div>
+                <p class="m-day-cust">金富丽</p>
+                <div class="m-day-prog">
+                  <div class="m-day-prog-track"><i class="m-day-prog-fill" style="width:42%"></i></div>
+                  <span class="m-day-pct">已产 42%</span>
+                </div>
+              </div>
+            </article>
+          </div>
+
+          <!-- 空态 -->
+          <div class="m-empty">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="18" rx="2" />
+              <line x1="16" y1="2" x2="16" y2="6" />
+              <line x1="8" y1="2" x2="8" y2="6" />
+              <line x1="3" y1="10" x2="21" y2="10" />
+            </svg>
+            <p data-empty-text>2026年12月暂无排产</p>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="phone-caption">现行实现：无头部；一行小字信息条；日期卡片列表（月份箭头可切月，其他月份显示空态）</p>
+  </section>
+
+  <!-- ======================= 右：优化后 v2 ======================= -->
+  <section class="phone-col">
+    <h2 class="phone-title"><span class="badge">v2</span>优化后</h2>
+    <div class="phone" data-phone="after">
+      <div class="statusbar" aria-hidden="true">
+        <span>9:41</span>
+        <span class="right">
+          <svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="7.5" width="3" height="4.5" rx="0.8"/><rect x="5" y="5.5" width="3" height="6.5" rx="0.8"/><rect x="10" y="3" width="3" height="9" rx="0.8"/><rect x="15" y="0" width="3" height="12" rx="0.8"/></svg>
+          <svg width="17" height="12" viewBox="0 0 17 12" fill="currentColor"><path d="M8.5 11.6 6.8 9.7a2.5 2.5 0 0 1 3.4 0l-1.7 1.9z"/><path d="M4.7 7.4 3.1 5.7a7.7 7.7 0 0 1 10.8 0L12.3 7.4a5.4 5.4 0 0 0-7.6 0z" opacity="0.92"/><path d="M1.4 3.8 0.1 2.4a12 12 0 0 1 16.8 0l-1.3 1.4a10.2 10.2 0 0 0-14.2 0z" opacity="0.78"/></svg>
+          <svg width="26" height="12" viewBox="0 0 26 12" fill="none"><rect x="0.5" y="0.5" width="22" height="11" rx="3" stroke="currentColor" opacity="0.4"/><rect x="2" y="2" width="16" height="8" rx="1.6" fill="currentColor"/><rect x="24" y="4" width="1.5" height="4" rx="0.75" fill="currentColor" opacity="0.4"/></svg>
+        </span>
+      </div>
+      <div class="screen">
+        <div class="m-plan m-plan--after" data-plan>
+          <!-- 仅用于「演示滚动吸顶」的隐藏占位，平时不占位 -->
+          <div class="demo-spacer" aria-hidden="true"></div>
+
+          <!-- 吸顶头部：月份 + 工厂（滚动时保留上下文） -->
+          <div class="m-topbar" data-topbar>
+            <div class="m-monthnav">
+              <button type="button" class="m-month-btn" data-nav="prev" aria-label="上个月">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6" /></svg>
+              </button>
+              <span class="m-month-label">2026年12月</span>
+              <button type="button" class="m-month-btn" data-nav="next" aria-label="下个月">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6" /></svg>
+              </button>
+            </div>
+            <div class="m-fchips" role="tablist" aria-label="工厂筛选">
+              <button type="button" class="m-chip m-chip-on" role="tab" aria-selected="true">全部</button>
+              <button type="button" class="m-chip" role="tab" aria-selected="false">东莞</button>
+            </div>
+          </div>
+
+          <!-- KPI 卡：计划 / 排产日 / 客户 + 本月已产（按件数加权）+ 峰值/风险 -->
+          <div class="m-kpi">
+            <div class="m-kpi-main">
+              <div class="m-kpi-hero">
+                <span class="m-kpi-l">本月计划</span>
+                <span class="m-kpi-hero-v"><b>48,262</b><i>件</i></span>
+              </div>
+              <div class="m-kpi-cell">
+                <span class="m-kpi-l">排产日</span>
+                <span class="m-kpi-v"><b>3</b><i>天</i></span>
+              </div>
+              <div class="m-kpi-cell">
+                <span class="m-kpi-l">客户</span>
+                <span class="m-kpi-v"><b>2</b><i>家</i></span>
+              </div>
+            </div>
+            <div class="m-kpi-prog">
+              <span class="m-kpi-prog-l">本月已产</span>
+              <b class="m-kpi-prog-v">60%</b>
+              <div class="m-kpi-prog-track" role="img" aria-label="本月已产 60%"><i style="width:60%"></i></div>
+            </div>
+            <div class="m-kpi-sub">
+              <span>峰值 <b>27日</b> · <b>26,562</b> 件</span>
+              <span class="m-kpi-risk"><i class="dot" aria-hidden="true"></i>风险 1 天</span>
+            </div>
+          </div>
+
+          <!-- 本月排产分布：31 天等宽条形，高度按件数编码；今天用主色节点标出 -->
+          <div class="m-dist">
+            <div class="m-dist-head"><span class="t">本月排产分布</span><span class="m-dist-cap">按件数</span></div>
+            <div class="m-dist-bars" aria-hidden="true">
+              <!-- 1-4 日 -->
+              <div class="m-dist-slot"></div>
+              <div class="m-dist-slot"></div>
+              <div class="m-dist-slot"></div>
+              <div class="m-dist-slot"></div>
+              <!-- 5 日：10,200 件 -->
+              <div class="m-dist-slot"><i class="m-dist-bar" style="height:38%"></i></div>
+              <!-- 6-14 日 -->
+              <div class="m-dist-slot"></div>
+              <div class="m-dist-slot"></div>
+              <div class="m-dist-slot"></div>
+              <div class="m-dist-slot"></div>
+              <div class="m-dist-slot"></div>
+              <div class="m-dist-slot"></div>
+              <div class="m-dist-slot"></div>
+              <div class="m-dist-slot"></div>
+              <div class="m-dist-slot"></div>
+              <!-- 15 日：今天 -->
+              <div class="m-dist-slot is-today"></div>
+              <!-- 16-17 日 -->
+              <div class="m-dist-slot"></div>
+              <div class="m-dist-slot"></div>
+              <!-- 18 日：11,500 件 -->
+              <div class="m-dist-slot"><i class="m-dist-bar" style="height:43%"></i></div>
+              <!-- 19-26 日 -->
+              <div class="m-dist-slot"></div>
+              <div class="m-dist-slot"></div>
+              <div class="m-dist-slot"></div>
+              <div class="m-dist-slot"></div>
+              <div class="m-dist-slot"></div>
+              <div class="m-dist-slot"></div>
+              <div class="m-dist-slot"></div>
+              <div class="m-dist-slot"></div>
+              <!-- 27 日：26,562 件（峰值） -->
+              <div class="m-dist-slot"><i class="m-dist-bar" style="height:100%"></i></div>
+              <!-- 28-31 日 -->
+              <div class="m-dist-slot"></div>
+              <div class="m-dist-slot"></div>
+              <div class="m-dist-slot"></div>
+              <div class="m-dist-slot"></div>
+            </div>
+            <div class="m-dist-axis" aria-hidden="true">
+              <span class="l">1日</span>
+              <span class="today-lbl">今天</span>
+              <span class="r">31日</span>
+            </div>
+          </div>
+
+          <!-- 日期列表：左日期轨（时间线）+ 单容器分组行 -->
+          <div class="m-list">
+            <article class="m-row">
+              <div class="m-row-date">
+                <span class="m-day-num">5</span>
+                <span class="m-day-wk">周六</span>
+              </div>
+              <div class="m-row-body">
+                <div class="m-row-top">
+                  <span class="m-day-qty">10,200 <i>件</i></span>
+                  <span class="m-day-mark m-day-mark--st-g">✓ 完成</span>
+                </div>
+                <p class="m-day-cust">恒辉家居（东莞）有限公司</p>
+                <div class="m-day-prog">
+                  <div class="m-day-prog-track"><i class="m-day-prog-fill is-done" style="width:100%"></i></div>
+                  <span class="m-day-pct is-done">已产 100%</span>
+                </div>
+              </div>
+            </article>
+
+            <div class="m-today-row" role="separator" aria-label="今天 12月15日 周二">
+              <i class="m-row-dot" aria-hidden="true"></i>
+              <span>今天 · 12月15日 周二</span>
+            </div>
+
+            <article class="m-row">
+              <div class="m-row-date">
+                <span class="m-day-num">18</span>
+                <span class="m-day-wk">周五</span>
+              </div>
+              <div class="m-row-body">
+                <div class="m-row-top">
+                  <span class="m-day-qty">11,500 <i>件</i></span>
+                  <span class="m-day-mark m-day-mark--st-a">临期 3天</span>
+                </div>
+                <p class="m-day-cust">恒辉家居（东莞）有限公司、金富丽</p>
+                <div class="m-day-prog">
+                  <div class="m-day-prog-track"><i class="m-day-prog-fill" style="width:68%"></i></div>
+                  <span class="m-day-pct">已产 68%</span>
+                </div>
+              </div>
+            </article>
+
+            <article class="m-row">
+              <div class="m-row-date">
+                <span class="m-day-num">27</span>
+                <span class="m-day-wk">周日</span>
+              </div>
+              <div class="m-row-body">
+                <div class="m-row-top">
+                  <span class="m-day-qty">26,562 <i>件</i></span>
+                </div>
+                <p class="m-day-cust">金富丽</p>
+                <div class="m-day-prog">
+                  <div class="m-day-prog-track"><i class="m-day-prog-fill" style="width:42%"></i></div>
+                  <span class="m-day-pct">已产 42%</span>
+                </div>
+              </div>
+            </article>
+          </div>
+
+          <!-- 空态 -->
+          <div class="m-empty">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="18" rx="2" />
+              <line x1="16" y1="2" x2="16" y2="6" />
+              <line x1="8" y1="2" x2="8" y2="6" />
+              <line x1="3" y1="10" x2="21" y2="10" />
+            </svg>
+            <p data-empty-text>2026年12月暂无排产</p>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="phone-actions">
+      <button type="button" class="demo-btn" data-demo-scroll aria-pressed="false">演示滚动吸顶</button>
+    </div>
+    <p class="phone-caption">月份箭头可切月（其他月份为空态示意）；工厂 chips 可切换；「演示滚动吸顶」用隐藏占位模拟滚动位置，不改数据</p>
+  </section>
+</main>
+
+<!-- ======================= 设计说明 ======================= -->
+<section class="notes">
+  <h2>优化点清单（v2）</h2>
+  <p class="notes-lead">每条都限定在现有组件内落地（MPurchasePlanView.vue / MPlanDayList.vue 的模板与样式层），不涉及接口与数据层。v1 存档见 v1.html。</p>
+
+  <div class="note-grid">
+    <div class="note-card">
+      <h3><span class="no">01</span>粘性头部收紧</h3>
+      <p>月份 + 工厂两行吸顶保留（滚动上下文不丢），按钮统一 40×40、chips 40px 高；去掉 v1 的工厂角标——本月只有一个工厂，角标与「全部」数字相同，没有信息增量。</p>
+      <div class="where">落地：sticky 容器 + safe-top 内边距；角标可按「≥2 个工厂」条件恢复。</div>
+    </div>
+
+    <div class="note-card">
+      <h3><span class="no">02</span>KPI 卡：补上月度执行视角</h3>
+      <p>计划/排产日/客户之外增加「本月已产 60%」进度行，按件数加权（10,200×100% + 11,500×68% + 26,562×42%）÷ 48,262 ≈ 60%；执行进度不再只藏在每张日期卡里。</p>
+      <div class="where">落地：kpi computed 增加一个加权小计；100% 时进度条转绿，与完成态卡片同口径。</div>
+    </div>
+
+    <div class="note-card">
+      <h3><span class="no">03</span>本月排产分布小条</h3>
+      <p>31 天等宽条形按件数编码（峰值 27 日满格），今天用主色节点标出；把「3 个排产日」从数字变成可扫读的月度分布，稀疏月份首屏有真实信息，不靠留白注水。</p>
+      <div class="where">落地：由现有 rows 直接渲染（每天一根，无排产日留空），无新增接口。</div>
+    </div>
+
+    <div class="note-card">
+      <h3><span class="no">04</span>日期列表改为「左日期轨 + 单容器分组」</h3>
+      <p>大号日号对齐成时间线，发丝竖线连接各日节点；行间用发丝分隔替代每卡重复的圆角与阴影——扫读更快、密度更高，长列表不再是一叠卡片。</p>
+      <div class="where">落地：MPlanDayList 改为单容器 + 行结构；竖线与节点为伪元素，纯样式。</div>
+    </div>
+
+    <div class="note-card">
+      <h3><span class="no">05</span>「今天」并入时间线</h3>
+      <p>由 v1 的整行分隔线改为时间线上的主色节点行，标签与正文左对齐；位置感更连续，也让「已过 / 未到」的分界落在日期轨上。</p>
+      <div class="where">落地：排序时在跨过今天的边界插入一行；今天本身有排产时节点直接落在当天行。</div>
+    </div>
+
+    <div class="note-card">
+      <h3><span class="no">06</span>字号/字重节奏对齐 MStockView</h3>
+      <p>KPI 副值 17/700、标签 11/500、chips 13/500（MStockStats 同款）；日号 26/800 &gt; KPI 主数 22/800 &gt; 行内件数 19/700 &gt; 副值 17/700 &gt; 客户 13/400，主次对比明确且不靠颜色。</p>
+      <div class="where">落地：仅样式层；行内件数由 20/800 收敛到 19/700，避免与日号抢层级。</div>
+    </div>
+
+    <div class="note-card">
+      <h3><span class="no">07</span>容器与间距统一</h3>
+      <p>KPI / 分布 / 列表三块统一 16px 圆角、0.5px 边框、同一投影；块间距 10px、行内边距 13/16，页面不再出现多种卡片规格，节奏一致。</p>
+      <div class="where">落地：三个容器的样式合并为一套 token 组合，后续新增区块直接复用。</div>
+    </div>
+
+    <div class="note-card note-card--wide">
+      <h3><span class="no">08</span>交互语义全部保留</h3>
+      <p>下拉刷新（fixed 顶部指示器）、月份切换、工厂筛选、库存/FIFO 降级告警、错误横幅与重试、空态、骨架屏均保持现状，未在效果图中重复演示。本方案是纯展示层改动，数据继续复用 usePurchasePlanData / useFactorySplit，无后端变更。</p>
+      <div class="where">配色只用现有 token：主色 #0071E3、红 #FF3B30、绿 #34C759、警告 #F59E0B / #FEF3C7 / #92400E、文本 #1D1D1F / #3A3A3C / #86868B / #AEAEB2；层级靠字号（26/22/19/17/13/11）、字重（800/700/600/500/400）、间距与发丝线。</div>
+    </div>
+  </div>
+
+  <h2 style="margin-top:36px;">需要拍板的取舍</h2>
+  <div class="note-card">
+    <ol class="decision-list">
+      <li>
+        <b>1. 工厂角标：v2 已移除，是否认可？</b>
+        本月只有一个工厂，角标与「全部」相同、无信息增量；若未来多工厂且量级不同，可按「≥2 个工厂」条件恢复，chips 恢复文字更清爽。
+      </li>
+      <li>
+        <b>2. 时间线竖线：保留还是只留对齐？</b>
+        竖线 + 节点让日期列更像时间线、扫读更顺；若觉得表格感偏强，可去掉竖线与节点，退化为纯分组行，成本极低。
+      </li>
+      <li>
+        <b>3. 排产分布小条：是否保留？</b>
+        它把峰值/分布可视化并填充稀疏首屏，但属于可选模块；不要的话删除该卡即可，不影响数据层与列表。
+      </li>
+      <li>
+        <b>4. 「本月已产」口径：按件数加权还是按行数平均？</b>
+        推荐按件数加权——大单权重高，更接近真实产能进度；按行数平均会把 26,562 的大单低估。
+      </li>
+      <li>
+        <b>5. 吸顶高度：两行还是只吸月份行？</b>
+        本稿两行约 98px（占首屏约 12%）；可选只吸月份行（约 48px），或滚动时收起 chips。
+      </li>
+      <li>
+        <b>6. 主数字颜色：黑色还是主色蓝？</b>
+        本稿用黑色（与 MStockStats 一致、更克制）；若要保留品牌感，可把 48,262 换回 #0071E3。
+      </li>
+      <li>
+        <b>7. 日期行是否要可点开当日明细？</b>
+        需要新数据（月度聚合接口不含明细行）与新交互，本稿不做；如移动端需要「客户 × SKU × 数量」明细，建议下一迭代单独评估。
+      </li>
+    </ol>
+  </div>
+
+  <h2 style="margin-top:36px;">数据与示意说明</h2>
+  <div class="note-card">
+    <p>
+      样本口径：2026年12月 · 48,262 件 = 5日 10,200 + 18日 11,500 + 27日 26,562；2 客户（恒辉家居、金富丽）；峰值 27 日 26,562 件；工厂 全部 / 东莞。
+      示意图以「今天 = 12月15日」绘制状态标记：5日已完成（100%）、18日临期 3 天（68%）、27日无标记（42%）；本月已产按件数加权约 60%。
+      实际运行按 dayStatus.dayMarkFor 判定，与 PC 月历同一函数。
+    </p>
+    <p style="margin-top:8px;">
+      本稿按「数据正常显示」设计；页面当前的数据不显示问题由另一修复处理，与本方案无耦合。下拉刷新为手势交互，静态稿无法演示，语义已保留。
+    </p>
+  </div>
+
+  <p class="foot">
+    只读设计稿 · 未修改任何源码 · v2 · 生成于 2026-12-01 · 文件：docs/ui-mockups/mobile-purchase-plan-redesign-20261201/index.html（v1 见 v1.html）
+  </p>
+</section>
+
+<script>
+(function () {
+  'use strict';
+
+  var phones = document.querySelectorAll('.phone');
+
+  Array.prototype.forEach.call(phones, function (phone) {
+    var screenEl = phone.querySelector('.screen');
+    var plan = phone.querySelector('[data-plan]');
+    if (!screenEl || !plan) return;
+    var label = plan.querySelector('.m-month-label');
+    var emptyText = plan.querySelector('[data-empty-text]');
+    var topbar = plan.querySelector('[data-topbar]');
+    var y = 2026;
+    var m = 12;
+
+    function render() {
+      label.textContent = y + '年' + m + '月';
+      if (emptyText) emptyText.textContent = y + '年' + m + '月暂无排产';
+      // 仅 2026-12 有示意数据；其他月份展示空态（与真实页面行为一致）
+      plan.classList.toggle('is-empty-month', !(y === 2026 && m === 12));
+      plan.dispatchEvent(new CustomEvent('plan:reset', { bubbles: true }));
+      if (topbar) topbar.classList.remove('is-stuck');
+      screenEl.scrollTop = 0;
+    }
+
+    Array.prototype.forEach.call(plan.querySelectorAll('[data-nav]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var dir = btn.getAttribute('data-nav') === 'prev' ? -1 : 1;
+        m += dir;
+        if (m === 0) { m = 12; y -= 1; }
+        if (m === 13) { m = 1; y += 1; }
+        render();
+      });
+    });
+
+    Array.prototype.forEach.call(plan.querySelectorAll('.m-fchips'), function (strip) {
+      strip.addEventListener('click', function (e) {
+        var chip = e.target.closest('.m-chip');
+        if (!chip || !strip.contains(chip)) return;
+        Array.prototype.forEach.call(strip.querySelectorAll('.m-chip'), function (c) {
+          c.classList.remove('m-chip-on');
+          c.setAttribute('aria-selected', 'false');
+        });
+        chip.classList.add('m-chip-on');
+        chip.setAttribute('aria-selected', 'true');
+      });
+    });
+
+    if (topbar) {
+      screenEl.addEventListener('scroll', function () {
+        topbar.classList.toggle('is-stuck', screenEl.scrollTop > 2);
+      });
+    }
+  });
+
+  // 「演示滚动吸顶」：给优化后手机插入一段隐藏占位并滚过去，纯视觉演示
+  var afterPhone = document.querySelector('.phone[data-phone="after"]');
+  var demoBtn = document.querySelector('[data-demo-scroll]');
+  if (afterPhone && demoBtn) {
+    var screenEl = afterPhone.querySelector('.screen');
+    var spacer = afterPhone.querySelector('.demo-spacer');
+    var planEl = afterPhone.querySelector('[data-plan]');
+    var demoOn = false;
+
+    function setDemo(next) {
+      demoOn = next;
+      spacer.style.display = demoOn ? 'block' : 'none';
+      if (planEl) planEl.classList.toggle('demo-on', demoOn);
+      // 滚过占位后再多滚 60px：让 KPI 卡上半段从吸顶栏下方穿过，直观看到毛玻璃与发丝线
+      screenEl.scrollTop = demoOn ? spacer.offsetHeight + 60 : 0;
+      demoBtn.textContent = demoOn ? '复位' : '演示滚动吸顶';
+      demoBtn.setAttribute('aria-pressed', demoOn ? 'true' : 'false');
+    }
+
+    demoBtn.addEventListener('click', function () { setDemo(!demoOn); });
+    afterPhone.addEventListener('plan:reset', function () { if (demoOn) setDemo(false); });
+  }
+})();
+</script>
+</body>
+</html>
