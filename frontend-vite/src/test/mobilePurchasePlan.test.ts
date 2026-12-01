@@ -25,7 +25,9 @@
  * n. 切工厂时手动点选仍存在的日子 → 回到默认选中（锁 watch([y,m,factory])）；
  * o. 点击客户行展开当日 SKU 明细（名称+数量，按客户分组），再点收起；
  * p. 切换选中日后展开状态重置；
- * q. 工厂筛选后 SKU 明细只含该厂（sku_date_index 按 skuSummary 工厂过滤）。
+ * q. 工厂筛选后 SKU 明细只含该厂（sku_date_index 按 skuSummary 工厂过滤）；
+ * r. 点「上个月」→ 月份回退（prev 接线）；
+ * s. 空态下切月：文案随月份更新，切到有数据的月恢复月历（月份切换在空态/错误态/骨架态均可用）。
  *
  * mock 说明：状态用 reactive 代理暴露给测试（mount 之后改状态可传播）；
  * 普通对象会让 computed 首次求值后永不失效，后续「刷新保持点选」类断言会恒绿假测试。
@@ -237,6 +239,11 @@ describe('MPurchasePlanView V-C 月历 + 当日详情', () => {
     expect(wrapper.find('.vc-detail .m-mark').text()).toBe('临期 3天')
     // 无 SKU 索引时客户行不可展开（不渲染 toggle）
     expect(wrapper.find('.vc-cust-toggle').exists()).toBe(false)
+    // 月份选择已融合进月历卡头：顶部不再有独立月份行；
+    // 本夹具 rows 无 factories（生产上 rows 非空恒有工厂桶）→ chips 仅「全部」→ 吸顶条整条不渲染
+    expect(wrapper.find('.vc-card .m-month-label').exists()).toBe(true)
+    expect(wrapper.find('.m-topbar').exists()).toBe(false)
+    expect(wrapper.find('.m-plan').classes()).toContain('m-plan--no-topbar')
   })
 
   it('a2. 今天有排产时默认选中今天', () => {
@@ -279,6 +286,9 @@ describe('MPurchasePlanView V-C 月历 + 当日详情', () => {
     expect(wrapper.find('.vc-card').exists()).toBe(false)
     expect(wrapper.find('.vc-detail').exists()).toBe(false)
     expect(wrapper.find('.m-kpi-slim').exists()).toBe(false)
+    // 空态保留月份切换（空月不是死路）
+    expect(wrapper.find('button[aria-label="上个月"]').exists()).toBe(true)
+    expect(wrapper.find('button[aria-label="下个月"]').exists()).toBe(true)
   })
 
   it('d. isError → 仅错误横幅，无空态无月历', () => {
@@ -290,6 +300,8 @@ describe('MPurchasePlanView V-C 月历 + 当日详情', () => {
     expect(wrapper.find('.m-empty').exists()).toBe(false)
     expect(wrapper.find('.vc-card').exists()).toBe(false)
     expect(wrapper.find('.m-skeleton').exists()).toBe(false)
+    // 错误态保留月份切换（可切到其它月绕过出错的月份）
+    expect(wrapper.find('button[aria-label="下个月"]').exists()).toBe(true)
   })
 
   it('e. loading 且无数据 → 骨架屏，无空态', () => {
@@ -299,6 +311,10 @@ describe('MPurchasePlanView V-C 月历 + 当日详情', () => {
     expect(wrapper.findAll('.m-skeleton')).toHaveLength(4)
     expect(wrapper.find('.m-empty').exists()).toBe(false)
     expect(wrapper.find('.vc-card').exists()).toBe(false)
+    // 骨架态保留月份切换（加载中也知道在加载哪个月、可连续切月）
+    expect(wrapper.find('button[aria-label="上个月"]').exists()).toBe(true)
+    expect(wrapper.find('button[aria-label="下个月"]').exists()).toBe(true)
+    expect(wrapper.find('.m-month-label').text()).toBe('2026年12月')
   })
 
   it('f. 降级标记 → 显示对应降级横幅', () => {
@@ -388,6 +404,11 @@ describe('MPurchasePlanView V-C 月历 + 当日详情', () => {
     expect(wrapper.find('.vc-detail-date').text()).toBe('12月5日 · 周六')
     expect(wrapper.find('.vc-detail-qty').text()).toContain('10,200')
     expect(wrapper.find('.vc-detail-cust').text()).toContain('客户B')
+
+    // 生产形态（rows 非空 → 有工厂桶 → 吸顶条与月历同屏）：月份只在卡头、不在顶栏
+    expect(wrapper.find('.m-topbar').exists()).toBe(true)
+    expect(wrapper.find('.m-topbar .m-month-label').exists()).toBe(false)
+    expect(wrapper.find('.vc-card .m-month-label').exists()).toBe(true)
   })
 
   it('n. 切工厂时手动点选仍存在的日子 → 回到默认选中（锁 watch([y,m,factory])）', async () => {
@@ -561,5 +582,35 @@ describe('MPurchasePlanView V-C 月历 + 当日详情', () => {
     await flush()
 
     expect(wrapper.findAll('.vc-sku-name').map(n => n.text())).toEqual(['湖北产品'])
+  })
+
+  it('r. 点「上个月」→ 月份回退（prev 接线）', async () => {
+    setState({ rows: SAMPLE })
+    const wrapper = mount(MPurchasePlanView)
+    expect(wrapper.find('.m-month-label').text()).toBe('2026年12月')
+
+    await wrapper.find('button[aria-label="上个月"]').trigger('click')
+    await nextTick()
+
+    expect(wrapper.find('.m-month-label').text()).toBe('2026年11月')
+  })
+
+  it('s. 空态下切月：文案随月份更新，切到有数据的月恢复月历', async () => {
+    setState({ rows: [] })
+    const wrapper = mount(MPurchasePlanView)
+    expect(wrapper.text()).toContain('2026年12月暂无排产')
+
+    await wrapper.find('button[aria-label="下个月"]').trigger('click')
+    await nextTick()
+    expect(wrapper.text()).toContain('2027年1月暂无排产')
+
+    // 该月数据到达 → 渲染 KPI + 月历
+    setState({
+      rows: [makeRow({ date: '2027-01-10', _dayNum: 10, _weekday: '日', totalQty: 8000, _producedPct: 50, _isPeak: false, customerNames: ['客户X'] })],
+    })
+    await flush()
+
+    expect(wrapper.find('.vc-card').exists()).toBe(true)
+    expect(planCell(wrapper, 10).classes()).toContain('is-selected')
   })
 })

@@ -2,7 +2,7 @@
   <!-- V-C 月历：排产日显示件数（万）并可点选，今天主色环、峰值「峰」标 -->
   <div class="vc-card">
     <div class="vc-head">
-      <span class="t">{{ m }}月排产月历</span>
+      <MPlanMonthNav :y="y" :m="m" @prev="emit('prev')" @next="emit('next')" />
       <span class="legend">单位：万件 · 峰 = 峰值</span>
     </div>
     <div class="vc-weekdays" aria-hidden="true">
@@ -35,6 +35,7 @@
 import { computed } from 'vue'
 import { buildMonthCells, dayMarkFor, startOfToday, todayIso } from '@/views/purchase-plan/components/dayStatus'
 import { formatNumber } from '@/utils/format'
+import MPlanMonthNav from './MPlanMonthNav.vue'
 import type { Row } from '@/views/purchase-plan/components/types'
 
 /**
@@ -50,7 +51,11 @@ const props = defineProps<{
   selected: string
 }>()
 
-const emit = defineEmits<{ select: [date: string] }>()
+const emit = defineEmits<{
+  select: [date: string]
+  prev: []
+  next: []
+}>()
 
 /** 周一开头；与 PC PlanMonthGrid 表头同序 */
 const WDS_MON_FIRST = ['一', '二', '三', '四', '五', '六', '日']
@@ -105,20 +110,19 @@ function aria(c: (typeof cells.value)[number]): string {
 }
 .vc-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding: 0 4px;
 }
-.vc-head .t {
-  font-size: var(--m-font-label-sm, 12px);
-  font-weight: 600;
-  color: var(--m-text-body, #3a3a3c);
-}
+/* 窄屏时压缩图例而不是月份按钮（触控目标保 40px） */
 .vc-head .legend {
   font-size: 10px;
   color: var(--m-text-tertiary, #aeaeb2);
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .vc-weekdays,
 .vc-grid {

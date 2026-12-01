@@ -11,17 +11,13 @@
 
   <div
     class="m-plan"
-    :class="{ 'm-pull-refreshing': refreshing }"
+    :class="{ 'm-pull-refreshing': refreshing, 'm-plan--no-topbar': factoryChips.length <= 1 }"
     :style="pullStyle"
   >
-    <!-- 两行吸顶（设计稿 V-C）：月份切换 + 工厂 chips；无顶部导航，返回走浏览器右缘右滑 -->
+    <!-- 工厂筛选吸顶条（月份选择已融合进月历卡头）；无顶部导航，返回走浏览器右缘右滑 -->
     <MPlanTopbar
-      :y="y"
-      :m="m"
       :chips="factoryChips"
       :factory="factory"
-      @prev="prevMonth"
-      @next="nextMonth"
       @update:factory="factory = $event"
     />
 
@@ -34,7 +30,7 @@
       本次生产进度分配失败，「已生产」显示为 0 不代表真的没生产，请稍后刷新重试。
     </div>
 
-    <!-- 错误横幅（isError 时只显示它，不与空态/月历同屏） -->
+    <!-- 错误横幅（isError 时只显示横幅 + 月份卡，不与空态/月历同屏） -->
     <div v-if="isError" class="m-error-banner" role="alert">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <circle cx="12" cy="12" r="10" />
@@ -44,24 +40,34 @@
       <span class="m-error-text">回货计划加载失败</span>
       <button type="button" class="m-error-retry" @click="onRefresh">重试</button>
     </div>
+    <!-- 错误态也保留月份切换：不让用户困在出错的月份里 -->
+    <div v-if="isError" class="m-state-card">
+      <div class="m-state-head"><MPlanMonthNav :y="y" :m="m" @prev="prevMonth" @next="nextMonth" /></div>
+    </div>
 
     <!-- 加载骨架（含 keepPreviousData 窗口期：切月后旧月数据不顶着新月份头渲染） -->
     <template v-if="showSkeleton">
+      <div class="m-state-card">
+        <div class="m-state-head"><MPlanMonthNav :y="y" :m="m" @prev="prevMonth" @next="nextMonth" /></div>
+      </div>
       <div v-for="i in 4" :key="'sk-' + i" class="m-skeleton">
         <div class="m-skel-line" />
         <div class="m-skel-line short" />
       </div>
     </template>
 
-    <!-- 空态（仅「无数据且非错误」命中；加载失败时只显示错误横幅，不与空态同屏） -->
-    <div v-else-if="!isError && !rows.length" class="m-empty">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <rect x="3" y="4" width="18" height="18" rx="2" />
-        <line x1="16" y1="2" x2="16" y2="6" />
-        <line x1="8" y1="2" x2="8" y2="6" />
-        <line x1="3" y1="10" x2="21" y2="10" />
-      </svg>
-      <p>{{ y }}年{{ m }}月暂无排产</p>
+    <!-- 空态（仅「无数据且非错误」命中；月份切换保留，空月不是死路） -->
+    <div v-else-if="!isError && !rows.length" class="m-state-card">
+      <div class="m-state-head"><MPlanMonthNav :y="y" :m="m" @prev="prevMonth" @next="nextMonth" /></div>
+      <div class="m-empty">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="18" rx="2" />
+          <line x1="16" y1="2" x2="16" y2="6" />
+          <line x1="8" y1="2" x2="8" y2="6" />
+          <line x1="3" y1="10" x2="21" y2="10" />
+        </svg>
+        <p>{{ y }}年{{ m }}月暂无排产</p>
+      </div>
     </div>
 
     <!-- V-C：紧凑 KPI 条 + 月历 + 选中日详情（有数据且非错误） -->
@@ -74,6 +80,8 @@
         :rows="rows"
         :selected="selectedDate"
         @select="selectedDate = $event"
+        @prev="prevMonth"
+        @next="nextMonth"
       />
 
       <MPlanDayDetail v-if="selectedRow" :row="selectedRow" :groups="selectedGroups" />
@@ -91,6 +99,7 @@ import { formatNumber } from '@/utils/format'
 import { useMobilePullRefresh } from '@/mobile/composables/useMobilePullRefresh'
 import MPlanTopbar from './components/MPlanTopbar.vue'
 import MPlanKpiSlim from './components/MPlanKpiSlim.vue'
+import MPlanMonthNav from './components/MPlanMonthNav.vue'
 import MPlanCalendar from './components/MPlanCalendar.vue'
 import MPlanDayDetail from './components/MPlanDayDetail.vue'
 import type { Row } from '@/views/purchase-plan/components/types'
@@ -101,7 +110,7 @@ import type { Row } from '@/views/purchase-plan/components/types'
  * 数据层复用 PC 端 usePurchasePlanData（后端 monthly-aggregated 单次聚合，
  * 含 rows / customers / 降级标记）与 useFactorySplit（工厂本地拆分），
  * FIFO 生产口径与 PC 完全一致；展示层按移动端重排：
- * 两行吸顶（月份 + 工厂 chips）+ 紧凑 KPI 条 + 月历（今天环 / 峰标 / 件数万简写）
+ * 吸顶工厂 chips + 紧凑 KPI 条 + 月历（卡头月份选择 / 今天环 / 峰标 / 件数万简写）
  * + 选中日详情卡（件数 hero + 客户 + 进度）。状态语义：loading 无数据→骨架、
  * isError→仅错误横幅、无数据→空态、有数据→KPI+月历+详情。
  */
@@ -231,6 +240,27 @@ const { refreshing, pullDistance, pullStyle, pullText } = useMobilePullRefresh('
 .m-plan.m-pull-refreshing {
   transition: transform 0.35s var(--m-ease-spring);
 }
+
+/* 当月无工厂数据（rows 为空，chips 仅「全部」）时吸顶条不渲染，由根节点补安全区顶距 */
+.m-plan.m-plan--no-topbar {
+  padding-top: calc(var(--m-safe-top, 0px) + 8px);
+}
+
+/* ---------- 状态卡（骨架 / 空态 / 错误态的月份切换容器） ---------- */
+.m-state-card {
+  margin-top: 10px;
+  background: #ffffff;
+  border-radius: 16px;
+  border: 0.5px solid rgba(0, 0, 0, 0.04);
+  box-shadow: var(--m-shadow-soft, 0 1px 2px rgba(0, 0, 0, 0.03));
+  padding: 12px 10px 10px;
+}
+.m-state-head {
+  display: flex;
+  align-items: center;
+  padding: 0 4px;
+}
+.m-state-card .m-empty { padding: 24px 0 16px; }
 
 /* ---------- 下拉刷新指示器（fixed 于视口顶部，不占内容流） ---------- */
 .m-pull {

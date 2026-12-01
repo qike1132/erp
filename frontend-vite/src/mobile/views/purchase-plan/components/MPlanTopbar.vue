@@ -1,13 +1,8 @@
 <template>
-  <!-- 两行吸顶头部（设计稿 V-C，用户已确认）：月份切换 + 工厂 chips -->
-  <div class="m-topbar" :class="{ 'is-stuck': isStuck }">
-    <div class="m-monthnav">
-      <button type="button" class="m-month-btn" aria-label="上个月" @click="emit('prev')">‹</button>
-      <span class="m-month-label">{{ y }}年{{ m }}月</span>
-      <button type="button" class="m-month-btn" aria-label="下个月" @click="emit('next')">›</button>
-    </div>
-    <!-- 工厂筛选（本地拆分，切换零延迟） -->
-    <div v-if="chips.length > 1" class="m-fchips" role="tablist" aria-label="工厂筛选">
+  <!-- 工厂筛选吸顶条（月份选择已融合进月历卡头）：本地拆分，切换零延迟；
+       当月无工厂数据（rows 为空，chips 仅「全部」）时整条不渲染，由页面根节点补安全区顶距 -->
+  <div v-if="chips.length > 1" class="m-topbar" :class="{ 'is-stuck': isStuck }">
+    <div class="m-fchips" role="tablist" aria-label="工厂筛选">
       <button
         v-for="chip in chips"
         :key="chip.value"
@@ -25,17 +20,13 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
 
-/** 吸顶头部：滚动超过 2px 时补底部描边（滚动容器与下拉刷新同一查找口径） */
+/** 工厂筛选吸顶条：滚动超过 2px 时补底部描边（滚动容器与下拉刷新同一查找口径） */
 defineProps<{
-  y: number
-  m: number
   chips: { value: string; label: string }[]
   factory: string
 }>()
 
 const emit = defineEmits<{
-  prev: []
-  next: []
   'update:factory': [value: string]
 }>()
 
@@ -67,39 +58,6 @@ onUnmounted(() => {
   transition: border-color 0.2s ease;
 }
 .m-topbar.is-stuck { border-bottom-color: rgba(60, 60, 67, 0.18); }
-
-.m-monthnav {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-}
-.m-month-btn {
-  width: 40px;
-  height: 40px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.9);
-  color: var(--m-accent, #0071e3);
-  font-size: 22px;
-  line-height: 1;
-  cursor: pointer;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
-  -webkit-tap-highlight-color: transparent;
-}
-.m-month-btn:active { transform: scale(0.92); }
-.m-month-btn:focus-visible { outline: 2px solid var(--m-accent, #0071e3); outline-offset: 2px; }
-.m-month-label {
-  font-size: var(--m-font-title, 16px);
-  font-weight: 700;
-  color: var(--m-text-primary, #1d1d1f);
-  font-variant-numeric: tabular-nums;
-  min-width: 96px;
-  text-align: center;
-}
 
 .m-fchips {
   display: flex;
@@ -138,6 +96,6 @@ onUnmounted(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .m-chip, .m-month-btn, .m-topbar { transition: none; }
+  .m-chip, .m-topbar { transition: none; }
 }
 </style>
