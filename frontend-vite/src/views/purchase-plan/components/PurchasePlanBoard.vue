@@ -104,6 +104,7 @@ import { computed } from 'vue'
 import PlanMonthGrid from './PlanMonthGrid.vue'
 import PlanDayDetail from './PlanDayDetail.vue'
 import PurchasePlanSummarySection from './PurchasePlanSummarySection.vue'
+import { buildGroupsByDate } from './dayGroups'
 import type { CustSumItem, DayCellMeta, RiskItem, Row, SkuDateItem, SkuRow, PlanDayCustomerGroup } from './types'
 import { formatNumber as fmt } from '@/utils/format' // L-15（2026-11-21 审计）：删除 8 处各自为政的本地 fmt，统一千分位口径
 
@@ -144,47 +145,8 @@ const pad = (n: number) => String(n).padStart(2, '0')
 const matchedDates = computed(() => new Set(props.filtered.map(r => r.date)))
 const isSearching = computed(() => props.filtered.length > 0 && props.filtered.length < props.rows.length)
 
-// sku_date_index 的键为「客户|产品」，此处按日期反转成 日期 → 明细行 的索引
-const itemsByDate = computed(() => {
-  const map = new Map<string, { customer: string; product: string; qty: number; status: string; factory?: string }[]>()
-  for (const [key, entries] of Object.entries(props.skuDateIndex ?? {})) {
-    const sep = key.indexOf('|')
-    const customer = sep < 0 ? key : key.slice(0, sep)
-    const product = sep < 0 ? '' : key.slice(sep + 1)
-    for (const e of entries) {
-      const item = { customer, product, qty: e.qty, status: e.status, factory: e.factory }
-      const list = map.get(e.date)
-      if (list) list.push(item)
-      else map.set(e.date, [item])
-    }
-  }
-  return map
-})
-
-/**
- * 按客户分组：同一客户在该日的多条产品明细归到一组，组内按数量降序。
- * 不做「产品行数预算」截断 —— 截断是卡片时代的产物，明细栏本来就该滚动展示全部。
- */
-const groupsByDate = computed(() => {
-  const out = new Map<string, PlanDayCustomerGroup[]>()
-  for (const [date, items] of itemsByDate.value) {
-    const byCustomer = new Map<string, PlanDayCustomerGroup>()
-    for (const it of items) {
-      let g = byCustomer.get(it.customer)
-      if (!g) {
-        g = { customer: it.customer, qty: 0, products: [] }
-        byCustomer.set(it.customer, g)
-      }
-      g.qty += it.qty
-      g.products.push({ product: it.product, qty: it.qty, status: it.status, factory: it.factory })
-    }
-    const list = [...byCustomer.values()]
-    for (const g of list) g.products.sort((a, b) => b.qty - a.qty)
-    list.sort((a, b) => b.qty - a.qty)
-    out.set(date, list)
-  }
-  return out
-})
+// sku_date_index（键为「客户|产品」）→ 日期 → 客户分组明细：与移动端共用同一派生（dayGroups）
+const groupsByDate = computed(() => buildGroupsByDate(props.skuDateIndex))
 
 /** 月历格子的当日元信息：客户数量分布（降序）+ 去重 SKU 数 */
 const dayMeta = computed<Record<string, DayCellMeta>>(() => {

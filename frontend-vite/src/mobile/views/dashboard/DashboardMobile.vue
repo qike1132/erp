@@ -173,7 +173,7 @@ const authStore = useAuthStore()
 const hubEntries: readonly HubEntry[] = [
   { key: 'overview', label: '概览', subtitle: '今日订单、生产与仓储实时数据', tone: 'blue', ariaLabel: '进入概览' },
   { key: 'stock', label: '库存', subtitle: '客户×产品库存与订单备货汇总', tone: 'teal', ariaLabel: '进入库存', requiredPath: '/stock' },
-  { key: 'plan', label: '采购计划', subtitle: '月度排产、生产进度与延期预警', tone: 'violet', ariaLabel: '进入采购计划', requiredPath: '/purchase-plan' },
+  { key: 'plan', label: '回货计划', subtitle: '月度排产、生产进度与延期预警', tone: 'violet', ariaLabel: '进入回货计划', requiredPath: '/purchase-plan' },
 ]
 
 // 与路由守卫同口径（复用 navAccess.isNavPathAllowed 的完整路径匹配）：

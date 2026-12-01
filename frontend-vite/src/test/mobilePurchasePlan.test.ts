@@ -1,5 +1,5 @@
 /**
- * 移动端采购计划页（MPurchasePlanView）V-C「月历总览 + 当日详情」守卫。
+ * 移动端回货计划页（MPurchasePlanView）V-C「月历总览 + 当日详情」守卫。
  *
  * 设计真源：docs/ui-mockups/mobile-purchase-plan-redesign-20261201/index.html
  * 的 V-C 手机框（2026-12 样本：5日 10,200/100%、18日 11,500/68%、
@@ -22,7 +22,10 @@
  * k. 刷新（rows 更新）→ 不重置用户点选；
  * l. 不足千件的排产日显示精确原值（不显示「0.0万」）；
  * m. isError 且有残留 rows → 仍只显示错误横幅；
- * n. 切工厂时手动点选仍存在的日子 → 回到默认选中（锁 watch([y,m,factory])）。
+ * n. 切工厂时手动点选仍存在的日子 → 回到默认选中（锁 watch([y,m,factory])）；
+ * o. 点击客户行展开当日 SKU 明细（名称+数量，按客户分组），再点收起；
+ * p. 切换选中日后展开状态重置；
+ * q. 工厂筛选后 SKU 明细只含该厂（sku_date_index 按 skuSummary 工厂过滤）。
  *
  * mock 说明：状态用 reactive 代理暴露给测试（mount 之后改状态可传播）；
  * 普通对象会让 computed 首次求值后永不失效，后续「刷新保持点选」类断言会恒绿假测试。
@@ -30,7 +33,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { nextTick } from 'vue'
 import { mount, type VueWrapper, type DOMWrapper } from '@vue/test-utils'
-import type { FactoryDayAgg, Row } from '@/views/purchase-plan/components/types'
+import type { FactoryDayAgg, Row, SkuDateItem, SkuRow } from '@/views/purchase-plan/components/types'
 
 interface MockState {
   rows: Row[]
@@ -39,6 +42,8 @@ interface MockState {
   isPlaceholderData: boolean
   inventoryDegraded: boolean
   fifoDegraded: boolean
+  skuSummary: SkuRow[]
+  skuDateIndex: Record<string, SkuDateItem[]>
 }
 
 const mocks = vi.hoisted(() => ({
@@ -49,6 +54,8 @@ const mocks = vi.hoisted(() => ({
     isPlaceholderData: false,
     inventoryDegraded: false,
     fifoDegraded: false,
+    skuSummary: [] as unknown[],
+    skuDateIndex: {} as Record<string, unknown[]>,
   },
   refetch: vi.fn(),
 }))
@@ -69,8 +76,8 @@ vi.mock('@/views/purchase-plan/composables/usePurchasePlanData', async () => {
       isPlaceholderData: computed(() => state.isPlaceholderData),
       refetch: mocks.refetch,
       rows: computed(() => state.rows as Row[]),
-      skuSummary: computed(() => []),
-      skuDateIndex: computed(() => ({})),
+      skuSummary: computed(() => state.skuSummary as SkuRow[]),
+      skuDateIndex: computed(() => state.skuDateIndex as Record<string, SkuDateItem[]>),
       customers: computed(() => []),
       inventoryDegraded: computed(() => state.inventoryDegraded),
       fifoDegraded: computed(() => state.fifoDegraded),
@@ -111,7 +118,7 @@ const SAMPLE: Row[] = [
   }),
   makeRow({
     date: '2026-12-18', _dayNum: 18, _weekday: '五', totalQty: 11500,
-    _producedPct: 68, _pendingCount: 2, _isPeak: false,
+    _producedPct: 68, _pendingCount: 2, _isPeak: false, customerCount: 2,
     customerNames: ['恒辉家居（东莞）有限公司', '金富丽'],
   }),
   makeRow(),
@@ -131,6 +138,24 @@ function factoryAgg(qty: number, pct: number, custNames: string[]): FactoryDayAg
   }
 }
 
+function makeSkuRow(customer: string, product: string, factory?: string): SkuRow {
+  return {
+    barcode: '—',
+    product_name: product,
+    plan_qty: 0,
+    produced_qty: 0,
+    remain_qty: 0,
+    customer_name: customer,
+    factory,
+    _pct: 0,
+    _odd: false,
+  }
+}
+
+function skuItem(date: string, customer: string, qty: number, status = 'pending', factory?: string): SkuDateItem {
+  return { date, day: Number(date.slice(8)), weekday: '', qty, customer, status, factory }
+}
+
 function setState(next: Partial<MockState>) {
   state.rows = next.rows ?? []
   state.isLoading = next.isLoading ?? false
@@ -138,6 +163,8 @@ function setState(next: Partial<MockState>) {
   state.isPlaceholderData = next.isPlaceholderData ?? false
   state.inventoryDegraded = next.inventoryDegraded ?? false
   state.fifoDegraded = next.fifoDegraded ?? false
+  state.skuSummary = next.skuSummary ?? []
+  state.skuDateIndex = next.skuDateIndex ?? {}
 }
 
 /** 找到某日号的排产日格（月历里只有排产日是可点击 button） */
@@ -208,6 +235,8 @@ describe('MPurchasePlanView V-C 月历 + 当日详情', () => {
     expect(wrapper.find('.m-fill').attributes('style')).toContain('width: 68%')
     // 临期标记（18 日距 15 日 3 天，与 PC dayMarkFor 同口径）
     expect(wrapper.find('.vc-detail .m-mark').text()).toBe('临期 3天')
+    // 无 SKU 索引时客户行不可展开（不渲染 toggle）
+    expect(wrapper.find('.vc-cust-toggle').exists()).toBe(false)
   })
 
   it('a2. 今天有排产时默认选中今天', () => {
@@ -257,7 +286,7 @@ describe('MPurchasePlanView V-C 月历 + 当日详情', () => {
     const wrapper = mount(MPurchasePlanView)
 
     expect(wrapper.find('.m-error-banner').exists()).toBe(true)
-    expect(wrapper.text()).toContain('采购计划加载失败')
+    expect(wrapper.text()).toContain('回货计划加载失败')
     expect(wrapper.find('.m-empty').exists()).toBe(false)
     expect(wrapper.find('.vc-card').exists()).toBe(false)
     expect(wrapper.find('.m-skeleton').exists()).toBe(false)
@@ -441,5 +470,96 @@ describe('MPurchasePlanView V-C 月历 + 当日详情', () => {
     expect(wrapper.find('.m-kpi-slim').exists()).toBe(false)
     expect(wrapper.find('.vc-card').exists()).toBe(false)
     expect(wrapper.find('.m-empty').exists()).toBe(false)
+  })
+
+  it('o. 点击客户行展开当日 SKU 明细（名称+数量，按客户分组），再点收起', async () => {
+    setState({
+      rows: SAMPLE,
+      skuSummary: [
+        makeSkuRow('恒辉家居（东莞）有限公司', '产品A'),
+        makeSkuRow('恒辉家居（东莞）有限公司', '产品C'),
+        makeSkuRow('金富丽', '产品B'),
+      ],
+      // 插入顺序故意与期望排序相反：金富丽在前、恒辉两产品按数量升序——
+      // 若 dayGroups 的组内/组间排序被删掉，输出顺序即插入序，本用例变红
+      skuDateIndex: {
+        '金富丽|产品B': [skuItem('2026-12-18', '金富丽', 3500)],
+        '恒辉家居（东莞）有限公司|产品A': [skuItem('2026-12-18', '恒辉家居（东莞）有限公司', 5000)],
+        '恒辉家居（东莞）有限公司|产品C': [skuItem('2026-12-18', '恒辉家居（东莞）有限公司', 8000)],
+      },
+    })
+    const wrapper = mount(MPurchasePlanView)
+
+    // 默认收起：客户摘要可见，SKU 列表不可见
+    const toggle = wrapper.find('.vc-cust-toggle')
+    expect(toggle.exists()).toBe(true)
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(toggle.text()).toContain('2 家客户')
+    expect(wrapper.find('.vc-sku-list').exists()).toBe(false)
+
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    const rows = wrapper.findAll('.vc-sku-row')
+    expect(rows).toHaveLength(3)
+    // 组间按客户合计降序（恒辉 13,000 先于金富丽 3,500），组内按数量降序（产品C > 产品A）
+    expect(rows.map(r => r.find('.vc-sku-name').text())).toEqual(['产品C', '产品A', '产品B'])
+    expect(rows.map(r => r.find('.vc-sku-qty').text())).toEqual(['8,000', '5,000', '3,500'])
+    expect(wrapper.findAll('.vc-sku-cust').map(n => n.text())[0]).toContain('恒辉家居（东莞）有限公司')
+
+    // 再点收起
+    await toggle.trigger('click')
+    expect(wrapper.find('.vc-sku-list').exists()).toBe(false)
+  })
+
+  it('p. 切换选中日后展开状态重置', async () => {
+    setState({
+      rows: SAMPLE,
+      skuSummary: [makeSkuRow('恒辉家居（东莞）有限公司', '产品A')],
+      skuDateIndex: {
+        '恒辉家居（东莞）有限公司|产品A': [
+          skuItem('2026-12-05', '恒辉家居（东莞）有限公司', 10200, 'completed'),
+          skuItem('2026-12-18', '恒辉家居（东莞）有限公司', 8000),
+        ],
+      },
+    })
+    const wrapper = mount(MPurchasePlanView)
+
+    await wrapper.find('.vc-cust-toggle').trigger('click')
+    expect(wrapper.find('.vc-sku-list').exists()).toBe(true)
+
+    await planCell(wrapper, 5).trigger('click')
+    expect(wrapper.find('.vc-sku-list').exists()).toBe(false)
+    expect(wrapper.find('.vc-cust-toggle').attributes('aria-expanded')).toBe('false')
+  })
+
+  it('q. 工厂筛选后 SKU 明细只含该厂', async () => {
+    setState({
+      rows: [
+        makeRow({
+          date: '2026-12-18', _dayNum: 18, _weekday: '五', totalQty: 11500,
+          _producedPct: 68, customerNames: ['客户A'],
+          factories: {
+            '东莞': factoryAgg(6000, 70, ['客户A']),
+            '湖北': factoryAgg(5500, 66, ['客户B']),
+          },
+        }),
+      ],
+      skuSummary: [makeSkuRow('客户A', '东莞产品', '东莞'), makeSkuRow('客户B', '湖北产品', '湖北')],
+      skuDateIndex: {
+        '客户A|东莞产品': [skuItem('2026-12-18', '客户A', 6000, 'pending', '东莞')],
+        '客户B|湖北产品': [skuItem('2026-12-18', '客户B', 5500, 'pending', '湖北')],
+      },
+    })
+    const wrapper = mount(MPurchasePlanView)
+
+    await wrapper.find('.vc-cust-toggle').trigger('click')
+    expect(wrapper.findAll('.vc-sku-name').map(n => n.text())).toEqual(['东莞产品', '湖北产品'])
+
+    const hbChip = wrapper.findAll('button.m-chip').find(b => b.text() === '湖北')
+    if (!hbChip) throw new Error('缺少「湖北」工厂 chip')
+    await hbChip.trigger('click')
+    await flush()
+
+    expect(wrapper.findAll('.vc-sku-name').map(n => n.text())).toEqual(['湖北产品'])
   })
 })

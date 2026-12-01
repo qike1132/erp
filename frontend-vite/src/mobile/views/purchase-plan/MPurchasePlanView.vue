@@ -41,7 +41,7 @@
         <line x1="12" y1="8" x2="12" y2="12" />
         <line x1="12" y1="16" x2="12.01" y2="16" />
       </svg>
-      <span class="m-error-text">采购计划加载失败</span>
+      <span class="m-error-text">回货计划加载失败</span>
       <button type="button" class="m-error-retry" @click="onRefresh">重试</button>
     </div>
 
@@ -76,7 +76,7 @@
         @select="selectedDate = $event"
       />
 
-      <MPlanDayDetail v-if="selectedRow" :row="selectedRow" />
+      <MPlanDayDetail v-if="selectedRow" :row="selectedRow" :groups="selectedGroups" />
     </template>
   </div>
 </template>
@@ -86,6 +86,7 @@ import { computed, ref, watch } from 'vue'
 import { usePurchasePlanData } from '@/views/purchase-plan/composables/usePurchasePlanData'
 import { useFactorySplit, type FactoryFilter } from '@/views/purchase-plan/composables/useFactorySplit'
 import { daysFromToday, startOfToday, todayIso } from '@/views/purchase-plan/components/dayStatus'
+import { buildGroupsByDate } from '@/views/purchase-plan/components/dayGroups'
 import { formatNumber } from '@/utils/format'
 import { useMobilePullRefresh } from '@/mobile/composables/useMobilePullRefresh'
 import MPlanTopbar from './components/MPlanTopbar.vue'
@@ -121,6 +122,7 @@ function nextMonth() {
 const {
   isLoading, isError, isPlaceholderData, refetch,
   rows: rawRows, customers: rawCustomers,
+  skuSummary: rawSkuSummary, skuDateIndex: rawSkuDateIndex,
   inventoryDegraded, fifoDegraded,
 } = usePurchasePlanData(y, m)
 
@@ -130,11 +132,14 @@ async function onRefresh() {
   await refetch()
 }
 
-const { rows, availableFactories } = useFactorySplit({
+const {
+  rows, availableFactories,
+  skuDateIndex: filteredSkuDateIndex,
+} = useFactorySplit({
   factory,
   rows: rawRows,
-  skuSummary: computed(() => []),
-  skuDateIndex: computed(() => ({})),
+  skuSummary: rawSkuSummary,
+  skuDateIndex: rawSkuDateIndex,
   customers: rawCustomers,
 })
 
@@ -197,6 +202,10 @@ const selectedDate = ref('')
 const selectedRow = computed<Row | null>(
   () => rows.value.find((r) => r.date === selectedDate.value) ?? null,
 )
+
+/** 当日「客户 → SKU → 数量」明细（与 PC 共用 dayGroups 派生；工厂过滤已作用于索引） */
+const groupsByDate = computed(() => buildGroupsByDate(filteredSkuDateIndex.value))
+const selectedGroups = computed(() => groupsByDate.value.get(selectedDate.value) ?? [])
 
 // 切月 / 切工厂后按设计口径重选默认日
 watch([y, m, factory], () => { selectedDate.value = defaultDate(rows.value) })

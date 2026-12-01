@@ -6,7 +6,32 @@
       <span v-if="mark" class="m-mark" :class="markClass">{{ mark.lbl }}</span>
     </div>
     <div class="vc-detail-qty"><b>{{ formatNumber(row.totalQty) }}</b><i>件</i></div>
-    <p class="vc-detail-cust">{{ row.customerNames.join('、') }}</p>
+    <!-- 客户行：点击展开当日「客户 → SKU → 数量」明细（与 PC 右栏同源 dayGroups 派生） -->
+    <button
+      v-if="groups.length"
+      type="button"
+      class="vc-cust-toggle"
+      :aria-expanded="expanded"
+      aria-controls="vc-sku-detail"
+      @click="expanded = !expanded"
+    >
+      <span class="vc-detail-cust">{{ custSummary }}</span>
+      <svg class="vc-cust-chevron" :class="{ 'is-open': expanded }" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polyline points="6 9 12 15 18 9" />
+      </svg>
+    </button>
+    <p v-else class="vc-detail-cust">{{ custSummary }}</p>
+    <div v-if="expanded" id="vc-sku-detail" class="vc-sku-list" role="region" aria-label="当日SKU明细">
+      <div v-for="g in groups" :key="g.customer" class="vc-sku-group">
+        <p class="vc-sku-cust">{{ g.customer }} · {{ g.products.length }} 项</p>
+        <ul class="vc-sku-rows">
+          <li v-for="p in g.products" :key="g.customer + '|' + p.product" class="vc-sku-row">
+            <span class="vc-sku-name" :title="p.product">{{ p.product }}</span>
+            <span class="vc-sku-qty">{{ formatNumber(p.qty) }}</span>
+          </li>
+        </ul>
+      </div>
+    </div>
     <div class="vc-detail-prog">
       <div class="m-track">
         <i class="m-fill" :class="{ 'is-done': isDone }" :style="{ width: fillWidth }" />
@@ -17,17 +42,30 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { dayMarkFor, startOfToday } from '@/views/purchase-plan/components/dayStatus'
 import { WDS } from '@/views/purchase-plan/composables/usePurchasePlanData'
 import { formatNumber } from '@/utils/format'
-import type { Row } from '@/views/purchase-plan/components/types'
+import type { PlanDayCustomerGroup, Row } from '@/views/purchase-plan/components/types'
 
 /**
  * 选中日详情卡：延期/临期/完成标记与 PC 月历走同一判定函数（dayMarkFor），
  * 日期退为次要信息，件数与进度是视觉主体（设计稿 V-C）。
+ * 客户行可点开当日「客户 → SKU → 数量」明细；切到别的日期时自动收起。
  */
-const props = defineProps<{ row: Row }>()
+const props = defineProps<{
+  row: Row
+  /** 当日客户分组的 SKU 明细（buildGroupsByDate 派生，已按工厂过滤） */
+  groups: PlanDayCustomerGroup[]
+}>()
+
+const expanded = ref(false)
+// 切换选中日后收起明细，避免展开状态串到另一天
+watch(() => props.row.date, () => { expanded.value = false })
+
+const custSummary = computed(
+  () => `${props.row.customerCount} 家客户 · ${props.row.customerNames.join('、')}`,
+)
 
 const TODAY_MS = startOfToday()
 
@@ -104,6 +142,79 @@ const fillWidth = computed(() => `${Math.min(100, Math.max(0, props.row._produce
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* ---------- 客户行（可展开当日 SKU 明细） ---------- */
+.vc-cust-toggle {
+  width: 100%;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.vc-cust-toggle:focus-visible {
+  outline: 2px solid var(--m-accent, #0071e3);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+.vc-cust-toggle .vc-detail-cust { flex: 1; margin: 0; }
+.vc-cust-chevron {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--m-text-tertiary, #aeaeb2);
+  transition: transform 0.2s var(--m-ease-smooth);
+}
+.vc-cust-chevron.is-open { transform: rotate(180deg); }
+
+/* ---------- 当日 SKU 明细（客户分组，名称 + 数量） ---------- */
+.vc-sku-list {
+  margin-top: 2px;
+  border-top: 0.5px solid rgba(60, 60, 67, 0.12);
+  padding-top: 4px;
+}
+.vc-sku-group { padding: 4px 0 2px; }
+.vc-sku-cust {
+  margin: 0;
+  font-size: var(--m-font-label-sm, 12px);
+  font-weight: 600;
+  color: var(--m-text-body, #3a3a3c);
+}
+.vc-sku-rows {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+}
+.vc-sku-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+  border-bottom: 0.5px solid rgba(60, 60, 67, 0.08);
+}
+.vc-sku-row:last-child { border-bottom: none; }
+.vc-sku-name {
+  min-width: 0;
+  font-size: var(--m-font-body-sm, 13px);
+  color: var(--m-text-body, #3a3a3c);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vc-sku-qty {
+  flex-shrink: 0;
+  font-size: var(--m-font-body-sm, 13px);
+  font-weight: 600;
+  color: var(--m-text-primary, #1d1d1f);
+  font-variant-numeric: tabular-nums;
+}
 .vc-detail-prog {
   display: flex;
   align-items: center;
@@ -148,5 +259,6 @@ const fillWidth = computed(() => `${Math.min(100, Math.max(0, props.row._produce
 
 @media (prefers-reduced-motion: reduce) {
   .m-fill { transition: none; }
+  .vc-cust-chevron { transition: none; }
 }
 </style>
