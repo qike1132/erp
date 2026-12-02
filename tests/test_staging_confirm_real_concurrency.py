@@ -90,10 +90,11 @@ async def test_concurrent_confirm_staging_orders_creates_one_order(
 ):
     """两路并发确认同一批暂存订单：只能建出一张正式订单。"""
     product = await _seed_product(async_db_session)
+    customer = f'并发客户-{uuid4().hex[:8]}'
     session_id = f'race-order-{uuid4().hex[:8]}'
     async_db_session.add(StagingOrder(
         session_id=session_id,
-        customer='并发客户',
+        customer=customer,
         product_name=product.name,
         product_id=product.id,
         quantity=7,
@@ -110,7 +111,7 @@ async def test_concurrent_confirm_staging_orders_creates_one_order(
     )
     async with factory() as check:
         order_count = await check.scalar(
-            select(func.count()).select_from(Order).where(Order.customer == '并发客户')
+            select(func.count()).select_from(Order).where(Order.customer == customer)
         )
     assert order_count == 1, f'并发确认产生了 {order_count} 张订单（重复建单）'
 
@@ -120,10 +121,11 @@ async def test_concurrent_confirm_staging_stockins_increments_stock_once(
 ):
     """两路并发确认同一批备货：库存只能加一次。"""
     product = await _seed_product(async_db_session)
+    customer = f'并发客户-{uuid4().hex[:8]}'
     session_id = f'race-in-{uuid4().hex[:8]}'
     async_db_session.add(StagingStockIn(
         session_id=session_id,
-        customer='并发客户',
+        customer=customer,
         product_name=product.name,
         product_id=product.id,
         quantity=5,
@@ -154,9 +156,10 @@ async def test_concurrent_confirm_staging_stockouts_writes_one_stockout(
 ):
     """两路并发确认同一批出货：只能出一条出库记录，库存只减一次。"""
     product = await _seed_product(async_db_session, stock=100)
+    customer = f'并发客户-{uuid4().hex[:8]}'
     async_db_session.add(Order(
         order_no=f'STGRACE-{uuid4().hex[:8]}'[:20],
-        customer='并发客户',
+        customer=customer,
         product_id=product.id,
         quantity=50,
         status='待备货',
@@ -165,7 +168,7 @@ async def test_concurrent_confirm_staging_stockouts_writes_one_stockout(
     session_id = f'race-out-{uuid4().hex[:8]}'
     async_db_session.add(StagingStockOut(
         session_id=session_id,
-        customer='并发客户',
+        customer=customer,
         product_name=product.name,
         product_id=product.id,
         quantity=5,

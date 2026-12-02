@@ -703,6 +703,10 @@ async def batch_complete_purchase_orders(
     if not order_ids:
         raise ValueError('请选择要完成的订单')
 
+    # 2026-12-02 复审 Low：直调 API 可能带重复 id；第二次迭代会因首轮已完成而被
+    # 记入 failed_ids。去重后 completed/failed_ids 与真实订单集合严格一一对应。
+    order_ids = list(dict.fromkeys(order_ids))
+
     # B1-05（2026-10-24 审计）：批量完成逐单行锁（FOR UPDATE），语义同单条完成。
     result = await db.execute(
         select(PurchaseOrder).where(PurchaseOrder.id.in_(order_ids)).with_for_update()
@@ -725,29 +729,32 @@ async def batch_complete_purchase_orders(
 
     for oid in order_ids:
         try:
-            order = orders.get(oid)
-            if not order:
-                errors.append(f'订单{oid}不存在')
-                failed_ids.append(oid)
-                continue
-            if order.status not in (PurchaseOrderStatus.PENDING, PurchaseOrderStatus.CONFIRMED):
-                errors.append(f'订单{order.order_no}状态不允许完成')
-                failed_ids.append(oid)
-                continue
+            # 2026-12-02 复审 Low：逐单 savepoint。失败行可能已 flush 来料登记，
+            # 不回滚会让 failed_ids 中的单与库内状态不一致。
+            async with db.begin_nested():
+                order = orders.get(oid)
+                if not order:
+                    errors.append(f'订单{oid}不存在')
+                    failed_ids.append(oid)
+                    continue
+                if order.status not in (PurchaseOrderStatus.PENDING, PurchaseOrderStatus.CONFIRMED):
+                    errors.append(f'订单{order.order_no}状态不允许完成')
+                    failed_ids.append(oid)
+                    continue
 
-            items = items_by_order.get(oid, [])
+                items = items_by_order.get(oid, [])
 
-            await _create_material_registration(db, order, items)
+                await _create_material_registration(db, order, items)
 
-            order.status = PurchaseOrderStatus.COMPLETED
-            order.completed_at = now
-            # 同单条完成：完成也改变明细语义，递增版本作并发保护第二道保险
-            order.items_version = (getattr(order, 'items_version', 0) or 0) + 1
-            # 携带损耗率则对该单覆盖写备品（沿用批量取回的 orders，无新增逐单查询）
-            if spare_rate is not None:
-                _apply_spare_rate(order, spare_rate)
-                resync_ids.append(order.id)
-            completed += 1
+                order.status = PurchaseOrderStatus.COMPLETED
+                order.completed_at = now
+                # 同单条完成：完成也改变明细语义，递增版本作并发保护第二道保险
+                order.items_version = (getattr(order, 'items_version', 0) or 0) + 1
+                # 携带损耗率则对该单覆盖写备品（沿用批量取回的 orders，无新增逐单查询）
+                if spare_rate is not None:
+                    _apply_spare_rate(order, spare_rate)
+                    resync_ids.append(order.id)
+                completed += 1
         except (ValueError, TypeError) as e:
             errors.append(f'订单处理失败: {e!s}')
             failed_ids.append(oid)

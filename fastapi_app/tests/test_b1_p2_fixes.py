@@ -22,6 +22,14 @@ from fastapi_app.services import purchase_order_crud as poc
 # ---------------------------------------------------------------------------
 # B1-05：三入口行锁（行为断言：第一个 DB 动作就是带 FOR UPDATE 的取行）
 # ---------------------------------------------------------------------------
+class _Savepoint:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_exc):
+        return False
+
+
 class _RecordingSession:
     """记录 DB 动作序列的假会话，用于锁序断言。
 
@@ -47,6 +55,9 @@ class _RecordingSession:
         result.scalar_one_or_none.return_value = 1 if self._has_registration else None
         result.scalars.return_value.all.return_value = []
         return result
+
+    def begin_nested(self):
+        return _Savepoint()
 
     async def flush(self):
         self.calls.append(('flush',))

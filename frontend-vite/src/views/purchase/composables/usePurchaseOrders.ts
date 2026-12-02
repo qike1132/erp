@@ -134,7 +134,7 @@ export function usePurchaseOrders(options?: {
         errors: res.errors ?? [],
       }
     }
-    throw new Error('批量完成失败')
+    throw new Error((res as { message?: string }).message || '批量完成失败')
   }
 
   return reactive({

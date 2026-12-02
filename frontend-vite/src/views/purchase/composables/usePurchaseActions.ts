@@ -66,7 +66,7 @@ export function usePurchaseActions(deps: PurchaseActionDeps) {
       }
       queryClient.invalidateQueries({ queryKey: ['orders-list'] })
     } catch (err: unknown) {
-      showToast((err as Error).message || '操作失败', 'error')
+      showToast(getErrorMessage(err, '操作失败'), 'error')
     }
   }
 

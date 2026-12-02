@@ -99,4 +99,27 @@ describe('purchase batch complete partial failure', () => {
       'success',
     )
   })
+
+  it('handleBatchComplete surfaces backend error text on rejection', async () => {
+    // axios 形状：message 是英文原文，用户可读文案在 response.data.detail。
+    // 旧实现直接取 (err as Error).message，会显示英文而通不过本断言。
+    const axiosError = Object.assign(new Error('Request failed with status code 500'), {
+      response: { status: 500, data: { detail: '后端错误' } },
+    })
+    const batchComplete = vi.fn().mockRejectedValue(axiosError)
+    const actions = usePurchaseActions({
+      purchaseOrders: { batchComplete, selectedIds: [1] } as never,
+      completed: {} as never,
+      summary: { lossRateTouched: false, lossRate: 0 } as never,
+      confirm: { confirm: vi.fn().mockResolvedValue(true) } as never,
+      queryClient: { invalidateQueries: vi.fn() } as never,
+    })
+
+    await actions.handleBatchComplete()
+
+    expect(toastMocks.showToast).toHaveBeenCalledWith(
+      expect.stringContaining('后端错误'),
+      'error',
+    )
+  })
 })

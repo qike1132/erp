@@ -108,25 +108,20 @@ async def _write_confirmed_stockin(
 ) -> None:
     """把一条暂存备货写成正式 stock_in（含库存与流水）；失败抛 ValueError。
 
-    从 :func:`confirm_staging_stockins` 抽出的单行写入体（只为满足函数长度门禁，
-    语句顺序与原内联版逐字一致）。工厂闸门（2026-11-17 上线前审计 P0-1）放在产品
-    解析之后、apply_stock_delta_locked 之前：他厂行抛 ValueError，由调用方的行级
-    except 兜成「该行错误 + 状态 REJECT」，其余行照常确认（与导入路径同语义）。
+    从 :func:`confirm_staging_stockins` 抽出的单行写入体（只为满足函数长度门禁）。
+    锁序为 Product → StockIn（2026-12-02 复审 Low）。工厂闸门（2026-11-17 上线前
+    审计 P0-1）放在产品解析之后、apply_stock_delta_locked 之前：他厂行抛 ValueError，
+    由调用方的行级 except 兜成「该行错误 + 状态 REJECT」，其余行照常确认（与导入
+    路径同语义）。
     """
     from fastapi_app.shared.stock_concurrency import apply_stock_delta_locked, get_product_for_update
 
     stockin_no = await generate_stockin_number(db)
 
-    stockin = StockIn(
-        stockin_no=stockin_no,
-        stockin_date=staging.stockin_date or datetime.now(UTC),  # aware UTC：stockin_date 列为 timestamptz
-        customer=staging.customer,
-        product_id=staging.product_id,
-        quantity=staging.quantity,
-        note=staging.note,
-    )
-    db.add(stockin)
-
+    # 锁序（2026-12-02 复审 Low）：必须先锁 Product，再 add/flush StockIn。
+    # StockIn.product_id 是 FK，INSERT 会对 Product 行取 FOR KEY SHARE；旧实现依赖
+    # autoflush=False 才没有先落库，换一个 autoflush=True 的会话就会复现 H-2 的 40P01。
+    # 契约同 stock_in_service.create_stockin_core。
     product_id = staging.product_id
     if product_id is None:
         raise ValueError(f'备货{staging.customer}-{staging.product_name}产品不存在(ID:{product_id})')
@@ -137,6 +132,16 @@ async def _write_confirmed_stockin(
     # 货行 —— 否则 apply_stock_delta_locked 会直接改他厂 current_stock。
     if _row_factory_rejected(scoped_factory, product.factory):
         raise ValueError(f'备货{staging.customer}-{staging.product_name}的产品不在你的工厂范围，已拒绝')
+
+    stockin = StockIn(
+        stockin_no=stockin_no,
+        stockin_date=staging.stockin_date or datetime.now(UTC),  # aware UTC：stockin_date 列为 timestamptz
+        customer=staging.customer,
+        product_id=staging.product_id,
+        quantity=staging.quantity,
+        note=staging.note,
+    )
+    db.add(stockin)
     # 统一写入口：持锁路径也要带 version 守卫并递增 version，
     # 否则与走乐观锁的写入口并发时会因 WHERE version=旧值 仍命中而丢失更新。
     updated = await apply_stock_delta_locked(db, product, staging.quantity)

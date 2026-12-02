@@ -4,9 +4,11 @@
 2 行主面料；完成采购单后登记明细应补全为 8 行，且按明细供应商分组。
 """
 import pytest_asyncio
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
+from fastapi_app.services import purchase_order_crud as poc
 from fastapi_app.services.material_registration_service import get_supplier_detail
 from fastapi_app.services.purchase_order_crud import (
     batch_complete_purchase_orders,
@@ -184,6 +186,49 @@ async def test_batch_complete_reports_failed_ids(db):
     assert result['completed'] == 1
     assert result['failed_ids'] == [999999]
     assert result['errors'] == ['订单999999不存在']
+
+
+async def test_batch_complete_deduplicates_order_ids(db):
+    """重复 id 只处理一次：第二轮不得把已完成的单记入 failed_ids（2026-12-02 复审 Low）。"""
+    first = await _seed(db, order_no='PO-TEST-0104')
+
+    result = await batch_complete_purchase_orders(db, [first.id, first.id])
+    await db.commit()
+    await db.refresh(first)
+
+    assert result == {'completed': 1, 'errors': [], 'failed_ids': []}
+    assert first.items_version == 1
+
+
+async def test_batch_complete_rolls_back_failed_row_writes(db, monkeypatch):
+    """单行失败必须回滚该行已 flush 的写入（savepoint，2026-12-02 复审 Low）。"""
+    first = await _seed(db, order_no='PO-TEST-0105')
+
+    async def _boom(db_, order, _items):
+        db_.add(PurchaseOrderItem(
+            order_id=order.id, material_name='FAILED-SAVEPOINT', quantity=1,
+        ))
+        await db_.flush()
+        raise ValueError('simulated')
+
+    monkeypatch.setattr(poc, '_create_material_registration', _boom)
+
+    result = await batch_complete_purchase_orders(db, [first.id])
+    await db.flush()
+
+    assert result['completed'] == 0
+    assert result['failed_ids'] == [first.id]
+    assert result['errors'] and 'simulated' in result['errors'][0], result['errors']
+
+    failed_items = await db.scalar(
+        select(func.count()).select_from(PurchaseOrderItem).where(
+            PurchaseOrderItem.material_name == 'FAILED-SAVEPOINT',
+        )
+    )
+    assert failed_items == 0, '失败单已 flush 的写入没有被 savepoint 回滚'
+    refreshed = await db.get(PurchaseOrder, first.id)
+    assert refreshed.status == PurchaseOrderStatus.PENDING
+    assert (refreshed.items_version or 0) == 0
 
 
 async def test_supplier_detail_groups_by_item_supplier(db):
