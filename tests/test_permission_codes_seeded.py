@@ -30,10 +30,9 @@ SEED_NAV_FILE = PROJECT_ROOT / 'scripts' / 'seed_nav.py'
 
 #: 迁移种入、init_permissions/seed_nav 均不含的字面码（条目注明种入来源）。
 #: 新增条目前先确认该迁移在空库上确实能种出此码（不依赖更上游的父码行）。
-MIGRATION_SEED_ALLOWLIST: dict[str, str] = {
-    'batch_import': 'migrations/versions/pg_standalone_043_seed_missing_permissions.py'
-    '（batch_manage 的子权限，父码由 init_permissions/迁移种入）',
-}
+#: batch_import 已由 init_permissions 的 batch 模块种子链覆盖（2026-12-02 S-01），
+#: 不再豁免；保留此表给未来确实只能由迁移独立种入的码。
+MIGRATION_SEED_ALLOWLIST: dict[str, str] = {}
 
 _GATE_HELPERS = {'require_permission', 'require_any_permission', 'require_superuser'}
 
@@ -128,3 +127,29 @@ def test_gate_helper_names_still_match() -> None:
              if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
              and n.func.id in _GATE_HELPERS}
     assert found, 'product.py 里找不到任何 require_* 调用——_GATE_HELPERS 名单已过期'
+
+
+def _permission_config() -> dict:
+    tree = ast.parse(INIT_PERM_FILE.read_text(encoding='utf-8'))
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets = [node.target]
+        else:
+            continue
+        if any(isinstance(t, ast.Name) and t.id == 'PERMISSIONS_CONFIG' for t in targets):
+            return ast.literal_eval(node.value)
+    raise AssertionError('未能解析 PERMISSIONS_CONFIG')
+
+
+def test_batch_import_is_seeded_as_child_of_batch_manage() -> None:
+    """空库重建链必须种出 batch_manage → batch_import（2026-12-02 审计 S-01）。
+
+    单独断言父子关系：只把 batch_import 放进 seed_nav 顶层会破坏
+    「持 batch_manage 经 children 继承 batch_import」的既有语义。
+    """
+    config = _permission_config()
+    batch = config['batch']
+    assert batch['parent']['code'] == 'batch_manage'
+    assert {'code': 'batch_import', 'name': '批量导入'} in batch['children']

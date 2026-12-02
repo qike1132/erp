@@ -186,6 +186,21 @@ async def _write_confirmed_order(
 
     order_no = await generate_order_number(db)
 
+    # 锁序（2026-12-02 审计 H-2）：必须先锁 Product，再构造/flush Order。
+    # Order.product_id 是 FK，INSERT 会对 Product 行取 FOR KEY SHARE；若子行先落库
+    # （旧实现此处显式 flush），两路同产品并发会各自持 KEY SHARE 再抢 FOR UPDATE，
+    # 形成锁升级环 → PostgreSQL 40P01。契约同 stock_in_service.create_stockin_core。
+    # P2-A2 类型收窄：staging.product_id 列可空；None 时抛出的文案与 get_product_for_update 内部逐字一致
+    staging_product_id = staging.product_id
+    if staging_product_id is None:
+        raise ValueError(f'产品ID {staging_product_id} 不存在')
+    product = await get_product_for_update(db, staging_product_id)
+    if not product:
+        raise ValueError(f'订单{staging.customer}-{staging.product_name}产品不存在(ID:{staging.product_id})')
+    # 工厂闸门（H1，2026-11-16 审计 High）：厂绑定用户不得确认他厂产品的暂存行
+    if _row_factory_rejected(scoped_factory, product.factory):
+        raise ValueError('产品不在你的工厂范围，已拒绝该订单')
+
     order = Order(
         order_no=order_no,
         customer=staging.customer,
@@ -197,17 +212,6 @@ async def _write_confirmed_order(
     )
     db.add(order)
     await db.flush()
-
-    # P2-A2 类型收窄：staging.product_id 列可空；None 时抛出的文案与 get_product_for_update 内部逐字一致
-    staging_product_id = staging.product_id
-    if staging_product_id is None:
-        raise ValueError(f'产品ID {staging_product_id} 不存在')
-    product = await get_product_for_update(db, staging_product_id)
-    if not product:
-        raise ValueError(f'订单{staging.customer}-{staging.product_name}产品不存在(ID:{staging.product_id})')
-    # 工厂闸门（H1，2026-11-16 审计 High）：厂绑定用户不得确认他厂产品的暂存行
-    if _row_factory_rejected(scoped_factory, product.factory):
-        raise ValueError('产品不在你的工厂范围，已拒绝该订单')
 
     # 抵扣量按订单数量收口（2026-10-17 审计 P1-17）：暂存行可以填「3 件的订单抵扣 10 件」，
     # `process_order_deduction` 只扣 min(请求, 可用, 数量)；明细与落扣必须同口径，
@@ -266,13 +270,17 @@ async def confirm_staging_orders(
             暂存行来跨厂建单/扣库存。非空时他厂行按行拒绝，其余行照常确认；
             None = 超管/未绑定厂，行为不变。
     """
+    # 2026-12-02 审计 H-1：确认必须先锁住待确认的暂存行，再读进内存。
+    # 旧实现是普通 SELECT，两个并发/双击请求都能读到同一批行，随后各自建单；
+    # READ COMMITTED 下 FOR UPDATE 等锁后会重新求值 WHERE，已被前一事务删掉的行
+    # 不再返回，第二个请求自然落到「没有可确认」。按 id 升序加锁，避免交叉死锁。
     result = await db.execute(
         select(StagingOrder).where(
             StagingOrder.session_id == session_id,
             StagingOrder.status == StagingStatus.PENDING,
             # P2-A2 类型收窄：nullable Boolean，WHERE col 与 IS TRUE 结果集完全相同
             StagingOrder.is_validated.is_(True),
-        )
+        ).order_by(StagingOrder.id).with_for_update()
     )
     staging_orders = result.scalars().all()
 

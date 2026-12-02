@@ -170,9 +170,20 @@ async def test_batch_complete_purchase_orders_bumps_items_version(db):
     await db.refresh(first)
     await db.refresh(second)
 
-    assert result == {'completed': 2, 'errors': []}
+    assert result == {'completed': 2, 'errors': [], 'failed_ids': []}
     assert first.items_version == 1
     assert second.items_version == 1
+
+
+async def test_batch_complete_reports_failed_ids(db):
+    """部分失败必须把失败单 id 返回给前端，供保留选中/精确提示（2026-12-02 审计 H-1）。"""
+    first = await _seed(db, order_no='PO-TEST-0103')
+
+    result = await batch_complete_purchase_orders(db, [first.id, 999999])
+
+    assert result['completed'] == 1
+    assert result['failed_ids'] == [999999]
+    assert result['errors'] == ['订单999999不存在']
 
 
 async def test_supplier_detail_groups_by_item_supplier(db):

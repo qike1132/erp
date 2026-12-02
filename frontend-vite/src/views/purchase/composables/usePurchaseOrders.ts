@@ -122,14 +122,19 @@ export function usePurchaseOrders(options?: {
   }
 
   async function batchComplete(spareRate?: number) {
-    const count = selectedIds.value.length
-    const res = (await purchaseApi.batchComplete([...selectedIds.value], spareRate)) as ApiResponse & { completed_count?: number }
+    const res = await purchaseApi.batchComplete([...selectedIds.value], spareRate)
     if (res.success) {
-      clearSelection()
+      // 只保留失败单的选中：成功单已离开 pending 列表，失败单仍可重试。
+      const failed = new Set(res.failed_ids ?? [])
+      selectedIds.value = selectedIds.value.filter(id => failed.has(id))
       await load()
-      return res.completed_count || count
+      return {
+        completed: res.completed ?? 0,
+        failed_ids: res.failed_ids ?? [],
+        errors: res.errors ?? [],
+      }
     }
-    throw new Error(res.message || '操作失败')
+    throw new Error('批量完成失败')
   }
 
   return reactive({

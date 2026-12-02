@@ -3,6 +3,7 @@ import type { MaterialCalcRow as GenMaterialCalcRow, SearchSuggestionResponse as
 import type {
   Product, PurchaseOrder, UnprocessedOrder, QueryParams,
   WithItems, WithRequired, OneClickGenerateRequest, OneClickGenerateResponse,
+  PurchaseBatchCompleteResult,
 } from '@/types'
 
 // === 物料计算器相关类型（与后端 schemas/purchase_center.py 对齐）===
@@ -143,7 +144,7 @@ export const purchaseApi = {
    * @param spareRate 损耗率（千分之几）；省略时不进请求体 → 后端保留各单已存值
    */
   batchComplete: (ids: number[], spareRate?: number) =>
-    post('/purchase-center/orders/batch-complete',
+    post<PurchaseBatchCompleteResult>('/purchase-center/orders/batch-complete',
       spareRate === undefined ? { ids } : { ids, spare_rate: spareRate }),
   deleteOrder: (id: number) => del(`/purchase-center/orders/${id}`),
   batchDelete: (ids: number[]) => post('/purchase-center/orders/batch-delete', { ids }),

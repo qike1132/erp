@@ -56,8 +56,14 @@ export function usePurchaseActions(deps: PurchaseActionDeps) {
     )
     if (!ok) return
     try {
-      const count = await purchaseOrders.batchComplete(summary.lossRateTouched ? summary.lossRate : undefined)
-      showToast(`成功完成 ${count} 个订单`, 'success')
+      const result = await purchaseOrders.batchComplete(summary.lossRateTouched ? summary.lossRate : undefined)
+      if (result.errors.length > 0) {
+        const detail = result.errors.slice(0, 3).join('；')
+        const suffix = result.errors.length > 3 ? '…' : ''
+        showToast(`成功完成 ${result.completed} 个订单；失败：${detail}${suffix}`, 'error')
+      } else {
+        showToast(`成功完成 ${result.completed} 个订单`, 'success')
+      }
       queryClient.invalidateQueries({ queryKey: ['orders-list'] })
     } catch (err: unknown) {
       showToast((err as Error).message || '操作失败', 'error')

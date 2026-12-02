@@ -110,7 +110,11 @@ async def test_batch_complete_locks_all_rows_in_first_statement():
         f'批量取回必须带 FOR UPDATE（B1-05），实际语句：{db.calls[0][1]}'
     )
     # 空结果下逐单失败，且不得发生任何写入（来料登记/状态改动都在锁之后）
-    assert result == {'completed': 0, 'errors': ['订单1不存在', '订单2不存在']}
+    assert result == {
+        'completed': 0,
+        'errors': ['订单1不存在', '订单2不存在'],
+        'failed_ids': [1, 2],
+    }
 
 
 # ---------------------------------------------------------------------------

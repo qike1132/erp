@@ -135,7 +135,7 @@ describe('A. API 层：saveFactoryEdits/completeOrder/batchComplete 真实请求
 function buildActions(summary: ReturnType<typeof useSummaryModal>) {
   const purchaseOrders = {
     completeOrder: vi.fn().mockResolvedValue(true),
-    batchComplete: vi.fn().mockResolvedValue(2),
+    batchComplete: vi.fn().mockResolvedValue({ completed: 2, failed_ids: [], errors: [] }),
     selectedIds: [1, 2],
   }
   const confirm = { confirm: vi.fn().mockResolvedValue(true) }

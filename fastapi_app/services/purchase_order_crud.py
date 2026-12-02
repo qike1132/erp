@@ -719,6 +719,7 @@ async def batch_complete_purchase_orders(
 
     completed = 0
     errors = []
+    failed_ids: list[int] = []
     resync_ids: list[int] = []
     now = datetime.now(UTC).replace(tzinfo=None)
 
@@ -727,9 +728,11 @@ async def batch_complete_purchase_orders(
             order = orders.get(oid)
             if not order:
                 errors.append(f'订单{oid}不存在')
+                failed_ids.append(oid)
                 continue
             if order.status not in (PurchaseOrderStatus.PENDING, PurchaseOrderStatus.CONFIRMED):
                 errors.append(f'订单{order.order_no}状态不允许完成')
+                failed_ids.append(oid)
                 continue
 
             items = items_by_order.get(oid, [])
@@ -747,6 +750,7 @@ async def batch_complete_purchase_orders(
             completed += 1
         except (ValueError, TypeError) as e:
             errors.append(f'订单处理失败: {e!s}')
+            failed_ids.append(oid)
 
     # 逐 SKU 快照的备品按新率批量同步重算（一次查询，无 N+1）
     if resync_ids:
@@ -755,7 +759,7 @@ async def batch_complete_purchase_orders(
         await _recalc_orders_amount(db, set(resync_ids))
 
     await db.flush()
-    return {'completed': completed, 'errors': errors}
+    return {'completed': completed, 'errors': errors, 'failed_ids': failed_ids}
 
 
 def _items_version_lock_stmt(po_ids: list[int]):

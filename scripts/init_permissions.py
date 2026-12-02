@@ -52,6 +52,18 @@ PERMISSIONS_CONFIG = {
         'parent': {'code': 'stockout_manage', 'name': '出库管理'},
         'children': []
     },
+    # 空库部署链（alembic → init_permissions --yes → seed_nav）里，迁移 043 的
+    # batch_import 依赖父行 batch_manage，而父行直到最后一步 seed_nav 才创建 →
+    # 迁移静默插 0 行（2026-12-02 审计 S-01）。这里显式建父子行，保持
+    # batch_manage 经 children 继承 batch_import 的既有语义。
+    'batch': {
+        'module_name': '批次号查询',
+        'icon': 'fa-table-cells',
+        'parent': {'code': 'batch_manage', 'name': '批次号查询'},
+        'children': [
+            {'code': 'batch_import', 'name': '批量导入'},
+        ]
+    },
     'case': {
         'module_name': '皮套管理',
         'icon': 'fa-suitcase',

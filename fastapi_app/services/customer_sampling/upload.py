@@ -18,7 +18,7 @@ from fastapi_app.shared_models import (
 
 logger = logging.getLogger(__name__)
 
-from .common import _get_user_name, _write_change_log
+from .common import CUSTOMER_SAMPLING_IMAGE_PREFIX, _get_user_name, _write_change_log
 
 # 产品图片大小上限（与 storage_service 安全策略一致）
 _IMAGE_MAX_SIZE = 10 * 1024 * 1024
@@ -87,6 +87,14 @@ async def _register_project_image_cleanup(db: AsyncSession, file_id: int | None)
     )
     storage_key = result.scalar_one_or_none()
     if storage_key is None:
+        return
+    # 第二道防线（2026-12-02 审计 F-02）：只清理板房自己上传前缀的文件，
+    # 即使历史数据/异常写入把别的模块 file_id 挂到了项目上，也不跨模块删除。
+    if not storage_key.startswith(CUSTOMER_SAMPLING_IMAGE_PREFIX):
+        logger.warning(
+            '拒绝清理非板房前缀的 FileRecord: id=%s storage_key=%s',
+            file_id, storage_key,
+        )
         return
 
     refs = await db.execute(
@@ -169,7 +177,7 @@ async def upload_project_image(
         original_filename=original_filename,
         db=db,
         uploader_id=user_id,
-        prefix='customer-sampling/',
+        prefix=CUSTOMER_SAMPLING_IMAGE_PREFIX,
         generate_thumbnail=True,
     )
 

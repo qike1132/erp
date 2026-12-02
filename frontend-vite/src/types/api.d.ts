@@ -2220,6 +2220,13 @@ export interface PurchaseOrderActionResponse {
   missing_bom?: Array<MissingBomProduct> | null
 }
 
+export interface PurchaseOrderBatchCompleteResponse {
+  success?: boolean
+  completed?: number
+  failed_ids?: Array<number>
+  errors?: Array<string>
+}
+
 export interface PurchaseOrderCreateRequest {
   materials: Array<PurchaseOrderMaterialItem>
   customer_id?: number | null

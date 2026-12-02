@@ -441,6 +441,66 @@ class TestCustomerSamplingApi:
         )
         assert resp.status_code == 404
 
+    async def test_update_project_rejects_foreign_image_file_id(self, cs_api):
+        """任意其它模块的 FileRecord id → 400，项目不变、文件不被登记（F-02）。"""
+        client, db = cs_api
+        from fastapi_app.shared_models import FileRecord
+
+        pid, _ = await _create_project_via_api(client, "归属校验测试")
+        detail = (await client.get(f"{API_PREFIX}/projects/{pid}")).json()
+        foreign = FileRecord(
+            original_filename='other.png', storage_key='20260101/other.png', size=1,
+        )
+        db.add(foreign)
+        await db.flush()
+
+        resp = await client.put(
+            f"{API_PREFIX}/projects/{pid}",
+            json={"product_image_file_id": foreign.id, "version": detail["version"]},
+        )
+
+        assert resp.status_code == 400
+        detail2 = (await client.get(f"{API_PREFIX}/projects/{pid}")).json()
+        assert detail2["product_image_file_id"] is None
+        assert await db.get(FileRecord, foreign.id) is not None, '异模块文件不得被删除/占用'
+
+    async def test_update_project_rejects_missing_image_file_id(self, cs_api):
+        """不存在的 file_id → 404（而不是 FK 违约 500）。"""
+        client, _ = cs_api
+        pid, _ = await _create_project_via_api(client, "缺失文件测试")
+        detail = (await client.get(f"{API_PREFIX}/projects/{pid}")).json()
+
+        resp = await client.put(
+            f"{API_PREFIX}/projects/{pid}",
+            json={"product_image_file_id": 999999, "version": detail["version"]},
+        )
+
+        assert resp.status_code == 404
+
+    async def test_update_project_accepts_customer_sampling_image_file_id(self, cs_api):
+        """合法板房前缀文件 → 200 且写入项目（阳性对照）。"""
+        client, db = cs_api
+        from fastapi_app.shared_models import FileRecord
+
+        pid, _ = await _create_project_via_api(client, "合法图片测试")
+        detail = (await client.get(f"{API_PREFIX}/projects/{pid}")).json()
+        image = FileRecord(
+            original_filename='ok.webp',
+            storage_key='customer-sampling/20260101/ok.webp',
+            size=1,
+        )
+        db.add(image)
+        await db.flush()
+
+        resp = await client.put(
+            f"{API_PREFIX}/projects/{pid}",
+            json={"product_image_file_id": image.id, "version": detail["version"]},
+        )
+
+        assert resp.status_code == 200
+        detail2 = (await client.get(f"{API_PREFIX}/projects/{pid}")).json()
+        assert detail2["product_image_file_id"] == image.id
+
     # ==================== 5b. 更新项目状态 ====================
 
     async def test_update_project_status(self, cs_api):

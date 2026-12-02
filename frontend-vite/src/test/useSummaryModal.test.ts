@@ -622,7 +622,7 @@ describe('close() 复位损耗率（消除陈旧率跨单泄漏）', () => {
   function buildActions(summary: ReturnType<typeof useSummaryModal>) {
     const purchaseOrders = {
       completeOrder: vi.fn().mockResolvedValue(true),
-      batchComplete: vi.fn().mockResolvedValue(2),
+      batchComplete: vi.fn().mockResolvedValue({ completed: 2, failed_ids: [], errors: [] }),
       selectedIds: [1, 2],
     }
     const actions = usePurchaseActions({

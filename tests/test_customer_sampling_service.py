@@ -1444,3 +1444,37 @@ class TestServiceIntegration:
         result = await get_grouped_list(cs_db, pattern_maker_id=maker.id)
         assert result['total_projects'] == 1
         assert result['groups'][0]['pattern_maker_name'] == '筛选版师'
+
+
+async def test_project_image_cleanup_skips_foreign_prefix(cs_db):
+    """清理第二道防线（F-02）：非板房前缀的 FileRecord 不得被删除。"""
+    from fastapi_app.services.customer_sampling.upload import _register_project_image_cleanup
+    from fastapi_app.shared_models import FileRecord
+
+    foreign = FileRecord(
+        original_filename='other.png', storage_key='20260101/other.png', size=1,
+    )
+    cs_db.add(foreign)
+    await cs_db.flush()
+
+    await _register_project_image_cleanup(cs_db, foreign.id)
+
+    assert await cs_db.get(FileRecord, foreign.id) is not None
+
+
+async def test_project_image_cleanup_deletes_customer_sampling_prefix(cs_db):
+    """板房前缀且无引用 → 正常删除 FileRecord（阳性对照）。"""
+    from fastapi_app.services.customer_sampling.upload import _register_project_image_cleanup
+    from fastapi_app.shared_models import FileRecord
+
+    image = FileRecord(
+        original_filename='ok.webp',
+        storage_key='customer-sampling/20260101/ok.webp',
+        size=1,
+    )
+    cs_db.add(image)
+    await cs_db.flush()
+
+    await _register_project_image_cleanup(cs_db, image.id)
+
+    assert await cs_db.get(FileRecord, image.id) is None

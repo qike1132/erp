@@ -71,6 +71,7 @@ class _FakeDB:
         self._rows = rows
         self._select_done = False
         self.added: list = []
+        self.events: list[tuple] = []
         self._next_id = 5000
 
     async def execute(self, _stmt):
@@ -84,12 +85,14 @@ class _FakeDB:
 
     def add(self, obj) -> None:
         # 真实 flush 才分配主键；这里在 add 时给主订单编号，好让明细的 order_id 可校验
+        self.events.append(('add', type(obj).__name__))
         if isinstance(obj, Order) and getattr(obj, 'id', None) is None:
             self._next_id += 1
             obj.id = self._next_id
         self.added.append(obj)
 
     async def flush(self) -> None:
+        self.events.append(('flush',))
         return None
 
 
@@ -196,3 +199,42 @@ async def test_confirm_without_deduct_writes_zero_deduct(monkeypatch):
     item = next(o for o in db.added if isinstance(o, OrderItem))
     assert item.deduct_stock is False and item.deduct_quantity == 0
     assert called == [], '未勾抵扣不该调用扣减'
+
+
+async def test_product_row_locked_before_order_insert(monkeypatch):
+    """H-2（2026-12-02 审计）：必须先锁 Product，再 add/flush Order。
+
+    旧实现先 `db.add(Order)` + `flush`（对 Product 取 FK KEY SHARE），再升级
+    `FOR UPDATE`；与全仓 Product→子行锁序相反，同产品并发会形成 40P01 死锁环。
+    """
+    _patch_world(monkeypatch)
+    db = _FakeDB([_staging_row()])
+    events = db.events
+
+    async def _lock(_db, pid):
+        events.append(('lock_product', pid))
+        return _product()
+
+    monkeypatch.setattr(
+        'fastapi_app.shared.stock_concurrency.get_product_for_update', _lock)
+
+    confirmed, errors = await staging_order_mod.confirm_staging_orders(db, 'u7:default')
+
+    assert confirmed == 1, errors
+    lock_index = events.index(('lock_product', 1))
+    order_add_index = next(
+        i for i, ev in enumerate(events) if ev == ('add', 'Order'))
+    assert lock_index < order_add_index, (
+        f'必须先锁 Product 再 add Order，实际事件顺序：{events}')
+
+
+async def test_missing_product_id_does_not_insert_order(monkeypatch):
+    """H-2 附带：product_id=None 不得先插一条脏 Order 再靠 savepoint 回滚。"""
+    _patch_world(monkeypatch)
+    db = _FakeDB([_staging_row(product_id=None)])
+
+    confirmed, errors = await staging_order_mod.confirm_staging_orders(db, 'u7:default')
+
+    assert confirmed == 0
+    assert any('产品ID None 不存在' in e for e in errors), errors
+    assert not any(isinstance(o, Order) for o in db.added), db.added

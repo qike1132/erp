@@ -42,6 +42,7 @@ from .common import (
     _build_project_filter_conditions,
     _ensure_part_name_unique,
     _ensure_project_exists,
+    _ensure_project_image_file,
     _ensure_role_belongs_to_project,
     _escape_like,
     _get_primary_role_id,
@@ -260,6 +261,10 @@ async def update_project(
         project.remark = remark
 
     if product_image_file_id is not _UNSET and product_image_file_id != project.product_image_file_id:
+        # 2026-12-02 审计 F-02：FileRecord id 可枚举，必须先校验归属，
+        # 否则任意 file_id 会被挂到项目上，后续清理按 id 删除其它模块的存储对象。
+        if product_image_file_id is not None:
+            await _ensure_project_image_file(db, product_image_file_id)
         # 显式传 null = 清除图片；传值 = 替换图片（旧图统一走下方清理）
         field_diffs.append({'field': 'product_image_file_id', 'old': project.product_image_file_id, 'new': product_image_file_id})
         project.product_image_file_id = product_image_file_id

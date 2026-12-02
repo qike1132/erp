@@ -1832,9 +1832,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Api Batch Complete Purchase Orders Api V1 Purchase Center Orders Batch Complete Post"
+                  "$ref": "#/components/schemas/PurchaseOrderBatchCompleteResponse"
                 }
               }
             }
@@ -32463,6 +32461,39 @@
         },
         "type": "object",
         "title": "PurchaseOrderActionResponse"
+      },
+      "PurchaseOrderBatchCompleteResponse": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "title": "Success",
+            "default": true
+          },
+          "completed": {
+            "type": "integer",
+            "title": "Completed",
+            "default": 0
+          },
+          "failed_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Failed Ids",
+            "default": []
+          },
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Errors",
+            "default": []
+          }
+        },
+        "type": "object",
+        "title": "PurchaseOrderBatchCompleteResponse",
+        "description": "采购订单批量完成响应。\n\n与 `/order-batch/batch/complete` 的 ``BatchCompleteResponse`` 区分命名，\n避免 OpenAPI components 重名导致生成类型大范围重命名。"
       },
       "PurchaseOrderCreateRequest": {
         "properties": {

@@ -182,12 +182,16 @@ async def confirm_staging_stockins(
             同语义，不整批失败），其余行照常确认；None = 超管/未绑定厂，行为不变。
     """
 
+    # 2026-12-02 审计 H-1：确认必须先锁住待确认的暂存行，再读进内存。
+    # 旧实现是普通 SELECT，两个并发/双击请求都能读到同一批行，随后各自入库；
+    # READ COMMITTED 下 FOR UPDATE 等锁后会重新求值 WHERE，已被前一事务删掉的行
+    # 不再返回，第二个请求自然落到「没有可确认」。按 id 升序加锁，避免交叉死锁。
     result = await db.execute(
         select(StagingStockIn).where(
             StagingStockIn.session_id == session_id,
             StagingStockIn.status == StagingStatus.PENDING,
             StagingStockIn.is_validated.is_(True),
-        )
+        ).order_by(StagingStockIn.id).with_for_update()
     )
     staging_stockins = result.scalars().all()
 

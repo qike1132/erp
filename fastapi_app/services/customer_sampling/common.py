@@ -21,12 +21,16 @@ from fastapi_app.shared_models import (
     CustomerSamplingPart,
     CustomerSamplingProject,
     CustomerSamplingRole,
+    FileRecord,
     PatternMaker,
     Supplier,
     User,
 )
 
 logger = logging.getLogger(__name__)
+
+# 板房图片的存储前缀（upload_project_image 与归属校验共用）
+CUSTOMER_SAMPLING_IMAGE_PREFIX = 'customer-sampling/'
 
 # 版本快照中参与 diff 计算的布料业务字段（唯一定义点，version_diff 等模块从此导入）
 _SNAPSHOT_FIELDS = (
@@ -118,6 +122,20 @@ async def _ensure_project_exists(db: AsyncSession, project_id: int) -> None:
     )
     if result.scalar_one_or_none() is None:
         raise NotFoundError('打样项目不存在')
+
+
+async def _ensure_project_image_file(db: AsyncSession, file_id: int) -> FileRecord:
+    """校验产品图片 file_id 存在且属于板房上传前缀。
+
+    FileRecord 自增 id 可枚举；若允许任意 id，旧图清理会按该 id 删除
+    其它模块的 FileRecord 与存储对象（2026-12-02 审计 dev F-02）。
+    """
+    record = await db.get(FileRecord, file_id)
+    if record is None:
+        raise NotFoundError('图片文件不存在')
+    if not record.storage_key.startswith(CUSTOMER_SAMPLING_IMAGE_PREFIX):
+        raise BusinessError('该文件不属于板房图片，已拒绝')
+    return record
 
 
 

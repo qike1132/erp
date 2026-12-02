@@ -469,6 +469,18 @@ class ActionResponse(BaseModel):
     model_config = {'extra': 'allow'}
 
 
+class PurchaseOrderBatchCompleteResponse(BaseModel):
+    """采购订单批量完成响应。
+
+    与 `/order-batch/batch/complete` 的 ``BatchCompleteResponse`` 区分命名，
+    避免 OpenAPI components 重名导致生成类型大范围重命名。
+    """
+    success: bool = True
+    completed: int = 0
+    failed_ids: list[int] = []
+    errors: list[str] = []
+
+
 class CacheClearResponse(BaseModel):
     success: bool = True
     message: str = ''

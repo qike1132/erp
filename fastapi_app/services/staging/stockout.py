@@ -347,6 +347,10 @@ async def confirm_staging_stockouts(
             与其单行实现**全程无工厂校验**，而暂存行 product_id 来自按名字的全表映射 ——
             厂绑定用户可确认他厂产品的出货行、扣他厂库存。None = 超管/未绑定厂，行为不变。
     """
+    # 2026-12-02 审计 H-1：确认必须先锁住待确认的暂存行，再读进内存。
+    # 旧实现是普通 SELECT，两个并发/双击请求都能读到同一批行，随后各自出货；
+    # READ COMMITTED 下 FOR UPDATE 等锁后会重新求值 WHERE，已被前一事务删掉的行
+    # 不再返回，第二个请求自然落到「没有可确认」。按 id 升序加锁，避免交叉死锁。
     result = await db.execute(
         select(StagingStockOut).where(
             StagingStockOut.session_id == session_id,
@@ -354,7 +358,7 @@ async def confirm_staging_stockouts(
             # 可空布尔列在 WHERE 里取真值（与裸列写法同义：SQL 三值逻辑下 NULL 同样不入选），仓库既有写法
             StagingStockOut.is_validated.is_(True),
             StagingStockOut.stock_check_passed.is_(True),
-        )
+        ).order_by(StagingStockOut.id).with_for_update()
     )
     staging_stockouts = result.scalars().all()
 

@@ -31,6 +31,7 @@ from fastapi_app.core.response import success_response
 from fastapi_app.schemas.purchase_center import (
     ActionResponse,
     PurchaseOrderActionResponse,
+    PurchaseOrderBatchCompleteResponse,
     PurchaseOrderDetailResponse,
     PurchaseOrderListResponse,
     QuickFilterResponse,
@@ -470,7 +471,7 @@ async def api_complete_purchase_order(
     return success_response(**result)
 
 
-@router.post('/orders/batch-complete')
+@router.post('/orders/batch-complete', response_model=PurchaseOrderBatchCompleteResponse)
 async def api_batch_complete_purchase_orders(
     data: BatchCompleteRequest,
     db: AsyncSession = Depends(get_db),

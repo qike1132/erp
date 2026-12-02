@@ -1,4 +1,4 @@
-import type { BatchImportResult as GenBatchImportResult, FinishedStockItem as GenFinishedStockItem, UserCreate as GenUserCreate, BatchQueryItem as GenBatchQueryItem, InventoryResponse as GenInventoryResponse, ProductionRecordListResponse as GenProductionRecordListResponse, UserUpdate as GenUserUpdate, BackupScheduleTask as GenBackupScheduleTask, OneClickGenerateRequest as GenOneClickGenerateRequest, MissingBomProduct as GenMissingBomProduct } from '@/types/api'
+import type { BatchImportResult as GenBatchImportResult, FinishedStockItem as GenFinishedStockItem, UserCreate as GenUserCreate, BatchQueryItem as GenBatchQueryItem, InventoryResponse as GenInventoryResponse, ProductionRecordListResponse as GenProductionRecordListResponse, UserUpdate as GenUserUpdate, BackupScheduleTask as GenBackupScheduleTask, OneClickGenerateRequest as GenOneClickGenerateRequest, MissingBomProduct as GenMissingBomProduct, PurchaseOrderBatchCompleteResponse as GenPurchaseOrderBatchCompleteResponse } from '@/types/api'
 // ===== 基础 API 响应类型 =====
 
 /**
@@ -37,6 +37,12 @@ export type WithItems<T, K extends keyof T, E> = WithField<T, K, E[]>
  * 不能顺手写 Required<生成层>：那会替前端**没用的**字段也发出「一定存在」的断言。
  */
 export type PickRequired<T, K extends keyof T> = Required<Pick<T, K>>
+
+/** 采购批量完成响应（后端 PurchaseOrderBatchCompleteResponse；失败单 id 用于保留选中） */
+export type PurchaseBatchCompleteResult = PickRequired<
+  GenPurchaseOrderBatchCompleteResponse,
+  'success' | 'completed' | 'failed_ids' | 'errors'
+>
 
 /** 通用 API 响应（精简版，仅保留通用字段） */
 export interface ApiResponse<T = unknown> {
