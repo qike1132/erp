@@ -60,6 +60,94 @@ def test_fstring_raw_sql_drop_is_detected():
 
 
 # ---------------------------------------------------------------------------
+# 2026-12-03 第二轮治理 C1：变量 / 列表 / 包装函数传入的 DDL 必须可追溯
+#
+# 背景（实测）：pg_standalone_116 的 18 条 `DROP INDEX CONCURRENTLY` 经
+# `for stmt in _swap_index_predicates(...): op.execute(stmt)` 以**变量**传入，
+# pg_standalone_122 的 2 条经 `run_concurrently([...])` 以**列表**传入；旧扫描器
+# 两者各 0 命中，`test_no_new_destructive_migration_statements` 对它们恒绿——
+# 棘轮承诺「新增破坏性 DDL 必须登记」，实际可用同样写法静默绕过。
+# ---------------------------------------------------------------------------
+
+
+def test_variable_bound_drop_is_detected():
+    """模块级变量绑定的 DROP 字符串，经 `op.execute(NAME)` 传入必须被扫到。"""
+    source = (
+        "DROP_STMT = 'DROP INDEX IF EXISTS idx_old'\n"
+        "def upgrade():\n"
+        "    op.execute(DROP_STMT)\n"
+    )
+    assert scan.scan_source(source) == ["execute:DROP INDEX IF EXISTS idx_old"]
+
+
+def test_list_of_statements_expanded():
+    """列表字面量里的每条 DROP 都要展开，不能只取第一条。"""
+    source = (
+        "def upgrade():\n"
+        "    run_concurrently([\n"
+        "        'DROP INDEX CONCURRENTLY IF EXISTS idx_a',\n"
+        "        'CREATE INDEX CONCURRENTLY idx_a ON t (x)',\n"
+        "        f'DROP INDEX CONCURRENTLY IF EXISTS {idx_b}',\n"
+        "    ])\n"
+    )
+    assert scan.scan_source(source) == [
+        "execute:DROP INDEX CONCURRENTLY IF EXISTS idx_a",
+        "execute:DROP INDEX CONCURRENTLY IF EXISTS {idx_b}",
+    ]
+
+
+def test_local_function_returning_statements_is_traced():
+    """本地函数返回的语句列表，经 for 循环变量传给 op.execute 必须可追溯。"""
+    source = (
+        "def _statements():\n"
+        "    out = []\n"
+        "    out.extend([\n"
+        "        f'DROP INDEX CONCURRENTLY IF EXISTS {i}_old',\n"
+        "        'CREATE INDEX CONCURRENTLY IF NOT EXISTS x ON t (a)',\n"
+        "    ])\n"
+        "    return out\n"
+        "def upgrade():\n"
+        "    for stmt in _statements():\n"
+        "        op.execute(stmt)\n"
+    )
+    assert scan.scan_source(source) == [
+        "execute:DROP INDEX CONCURRENTLY IF EXISTS {i}_old",
+    ]
+
+
+def test_local_function_direct_destructive_call_is_traced():
+    """本地函数体内直接调用 op.drop_index(...)，被上层 for 调用时也要登记。"""
+    source = (
+        "def _drop_all():\n"
+        "    for name in ('idx_a', 'idx_b'):\n"
+        "        op.drop_index(name)\n"
+        "def upgrade():\n"
+        "    _drop_all()\n"
+    )
+    assert scan.scan_source(source) == ["drop_index:idx_a|idx_b"]
+
+
+def test_unresolvable_destructive_call_is_still_visible():
+    """参数完全解析不出字面量时，破坏性调用本身仍必须被登记为 <dynamic>。"""
+    source = (
+        "def upgrade(name):\n"
+        "    op.drop_index(name)\n"
+    )
+    assert scan.scan_source(source) == ["drop_index:<dynamic>"]
+
+
+def test_non_destructive_strings_are_not_reported():
+    """展开变量时不得把普通字符串误报成破坏性 DDL。"""
+    source = (
+        "MSG = 'DROP is not always destructive in prose'\n"
+        "def upgrade():\n"
+        "    run_concurrently(['CREATE INDEX IF NOT EXISTS x ON t (a)'])\n"
+        "    print(MSG)\n"
+    )
+    assert scan.scan_source(source) == []
+
+
+# ---------------------------------------------------------------------------
 # 2026-10-18 OCR 评审：env.py 的版本表加宽兜底不得吞掉真正的错误
 # ---------------------------------------------------------------------------
 

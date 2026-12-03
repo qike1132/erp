@@ -6,8 +6,8 @@
       "drop_column:lock_time",
       "drop_column:locked_by_id",
       "drop_column:stockin_id",
-      "drop_constraint:",
-      "drop_index:",
+      "drop_constraint:<dynamic>",
+      "drop_index:<dynamic>",
       "drop_index:idx_approval_status_time",
       "drop_index:idx_case_barcode",
       "drop_index:idx_case_product",
@@ -22,7 +22,7 @@
     ],
     "migrations/versions/9b7b1ead6c4a_add_phone_column_to_user.py": [
       "drop_column:phone",
-      "drop_index:",
+      "drop_index:<dynamic>",
       "drop_index:idx_order_customer_product",
       "drop_index:idx_order_customer_status",
       "drop_index:idx_order_product_status",
@@ -222,6 +222,12 @@
     "migrations/versions/pg_standalone_008_add_batch_completed_to_order_status_check.py": [
       "execute:ALTER TABLE \"order\" DROP CONSTRAINT IF EXISTS order_status_check"
     ],
+    "migrations/versions/pg_standalone_009_fix_indexes_and_add_missing.py": [
+      "execute:DROP INDEX CONCURRENTLY IF EXISTS idx_perf_order_customer_date",
+      "execute:DROP INDEX CONCURRENTLY IF EXISTS idx_perf_order_status_date_covering",
+      "execute:DROP INDEX CONCURRENTLY IF EXISTS idx_perf_stockin_product_date",
+      "execute:DROP INDEX CONCURRENTLY IF EXISTS idx_perf_stockout_product_date"
+    ],
     "migrations/versions/pg_standalone_010_add_fk_indexes_and_cleanup.py": [
       "execute:DROP INDEX CONCURRENTLY IF EXISTS idx_customer_name",
       "execute:DROP INDEX CONCURRENTLY IF EXISTS idx_order_batch_completed",
@@ -345,7 +351,7 @@
       "drop_table:customer_sampling_project"
     ],
     "migrations/versions/pg_standalone_020_customer_sampling_changelog_set_null.py": [
-      "drop_constraint:customer_sampling_change_log"
+      "drop_constraint:customer_sampling_change_log_project_id_fkey|customer_sampling_change_log"
     ],
     "migrations/versions/pg_standalone_021_remove_part_name_unique.py": [
       "drop_column:customer_sampling_part|fabric_color_no",
@@ -370,7 +376,7 @@
       "execute:DROP INDEX CONCURRENTLY IF EXISTS {name}"
     ],
     "migrations/versions/pg_standalone_027_drop_pattern_room_tables.py": [
-      "drop_table:"
+      "drop_table:pattern_room_bom_item_version|pattern_room_bom_item|pattern_room_change_log|pattern_room_part_fabric|pattern_room_sample_part|pattern_room_change_log_v2|pattern_room_bom|pattern_room_sample"
     ],
     "migrations/versions/pg_standalone_028_customer_sampling_role.py": [
       "drop_column:customer_sampling_fabric_version|role_id",
@@ -407,7 +413,7 @@
       "drop_index:idx_csp_completed_at"
     ],
     "migrations/versions/pg_standalone_033_changelog_project_id_nullable.py": [
-      "drop_constraint:customer_sampling_change_log"
+      "drop_constraint:customer_sampling_change_log_project_id_fkey|customer_sampling_change_log"
     ],
     "migrations/versions/pg_standalone_034_numbering_counter.py": [
       "drop_table:numbering_counter"
@@ -441,6 +447,8 @@
       "execute:ALTER TABLE product_role DROP COLUMN IF EXISTS global_role_id;",
       "execute:ALTER TABLE product_role DROP CONSTRAINT IF EXISTS fk_product_role_global_role;",
       "execute:ALTER TABLE product_role DROP CONSTRAINT IF EXISTS uq_product_role_product_globa",
+      "execute:DROP TABLE IF EXISTS _pm_group;",
+      "execute:DROP TABLE IF EXISTS _pm_group;CREATE TEMP TABLE _pm_group AS SELECT pm.id AS mi",
       "execute:DROP TABLE IF EXISTS _pr_dup;",
       "execute:DROP TABLE IF EXISTS role;"
     ],
@@ -469,13 +477,13 @@
       "drop_constraint_if_exists:approval_request",
       "drop_constraint_if_exists:order",
       "drop_constraint_if_exists:outsource_shipment",
-      "drop_index_if_exists:",
+      "drop_index_if_exists:<dynamic>",
       "drop_table_if_empty:device_token",
       "drop_table_if_empty:product_packaging"
     ],
     "migrations/versions/pg_standalone_055_remove_custom_order_country.py": [
-      "drop_column_if_absent:country",
-      "drop_column_if_absent:order_type",
+      "drop_column_if_absent:order|order_item|stock_in|staging_order|staging_stock_out|order|order_item|stock_in|staging_order|staging_stock_out|country",
+      "drop_column_if_absent:order|order_item|stock_in|staging_order|staging_stock_out|order|order_item|stock_in|staging_order|staging_stock_out|order_type",
       "drop_index_if_exists:idx_order_custom_type",
       "drop_table_if_exists:country"
     ],
@@ -484,6 +492,9 @@
     ],
     "migrations/versions/pg_standalone_060_fix_updated_at_varchar_columns.py": [
       "execute:ALTER TABLE \"{table}\" ALTER COLUMN {_COLUMN} DROP DEFAULT"
+    ],
+    "migrations/versions/pg_standalone_061_add_product_stock_check.py": [
+      "execute:ALTER TABLE \"{_TABLE}\" DROP CONSTRAINT IF EXISTS {_CONSTRAINT}"
     ],
     "migrations/versions/pg_standalone_062_case_management_rebuild.py": [
       "execute:ALTER TABLE \"case\" DROP COLUMN IF EXISTS parent_id",
@@ -498,13 +509,13 @@
       "execute:ALTER TABLE \"order\" DROP CONSTRAINT IF EXISTS order_status_check"
     ],
     "migrations/versions/pg_standalone_064_oosp_unique_process.py": [
-      "drop_index:"
+      "drop_index:uq_oosp_order_item_product_process"
     ],
     "migrations/versions/pg_standalone_065_case_movement_indexes.py": [
-      "drop_index:"
+      "drop_index:<dynamic>"
     ],
     "migrations/versions/pg_standalone_066_case_product_root_unique.py": [
-      "drop_index:"
+      "drop_index:uq_case_product_root"
     ],
     "migrations/versions/pg_standalone_067_import_idempotency.py": [
       "execute:ALTER TABLE inventory_log DROP COLUMN IF EXISTS idem_key",
@@ -588,7 +599,7 @@
     ],
     "migrations/versions/pg_standalone_103_drop_stockin_is_deleted.py": [
       "drop_column_if_absent:stock_in|is_deleted",
-      "drop_index_if_exists:"
+      "drop_index_if_exists:ix_stock_in_is_deleted"
     ],
     "migrations/versions/pg_standalone_104_dedup_default_bom_rows.py": [
       "execute:DROP INDEX IF EXISTS uq_product_material_default_scope"
@@ -621,6 +632,10 @@
       "execute:ALTER TABLE product DROP COLUMN IF EXISTS has_hidden_role",
       "execute:ALTER TABLE product DROP COLUMN IF EXISTS is_blind_box"
     ],
+    "migrations/versions/pg_standalone_116_numbering_short_format.py": [
+      "execute:DROP INDEX CONCURRENTLY IF EXISTS {index}_old",
+      "execute:DROP INDEX CONCURRENTLY IF EXISTS {index}_v2"
+    ],
     "migrations/versions/pg_standalone_117_add_role_final_versions.py": [
       "execute:ALTER TABLE customer_sampling_role DROP COLUMN IF EXISTS final_versions"
     ],
@@ -634,6 +649,9 @@
     "migrations/versions/pg_standalone_120_add_order_create_attempt.py": [
       "drop_index:idx_order_create_attempt_created_at",
       "drop_table:order_create_attempt"
+    ],
+    "migrations/versions/pg_standalone_122_csp_part_unique_index.py": [
+      "execute:DROP INDEX CONCURRENTLY IF EXISTS {_INDEX_NAME}"
     ],
     "migrations/versions/pg_standalone_123_remove_approval_system.py": [
       "drop_column:is_locked",
