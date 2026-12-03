@@ -697,3 +697,66 @@ class TestWriteBackupRecordAlert:
 
         assert records_mod._record_write_fail_count == 0
         mock_loop.create_task.assert_not_called()
+
+
+# ============================================================
+# C8（2026-12-03）：逐条提交的启动窗口语义锁定
+# ============================================================
+class TestSyncBackupRecordsPerItemCommit:
+    """`sync_backup_records` 刻意**逐条提交**：单条失败只回滚该条，已成功项保留。
+
+    这是启动同步的设计取舍（不是 commit 泄漏）：同步在启动阶段跑，若整批一个
+    事务，任何一条坏记录都会把已补录的 N 条一起回滚，下次启动重来。代价是
+    存在「补录后、文件被清理前」的短暂窗口——由随后的 list_backup_files 与
+    下一次启动同步自愈。本测试锁住该语义，防止有人把它「优化」成单事务。
+    """
+
+    @pytest.mark.asyncio
+    async def test_backfill_commits_each_item(self):
+        from fastapi_app.services.backup import records as records_mod
+
+        fs_files = [
+            {'filename': 'erp_backup_20240101_120000.zip', 'size': 100,
+             'exported_at': '2024-01-01 12:00:00'},
+            {'filename': 'erp_backup_20240102_120000.zip', 'size': 200,
+             'exported_at': '2024-01-02 12:00:00'},
+        ]
+        db = _make_sync_db_mock([])
+        db.commit = AsyncMock()
+
+        with patch.object(records_mod, 'list_backup_files', return_value=fs_files):
+            with patch('fastapi_app.core.database.get_async_db_context',
+                       _make_db_context_mock(db)):
+                result = await sync_backup_records()
+
+        assert result['backfilled'] == 2
+        assert db.commit.await_count == 2, '每条补录都必须单独提交（逐条保留已成功项）'
+
+    @pytest.mark.asyncio
+    async def test_one_bad_backfill_does_not_block_others(self):
+        """第一条 flush 失败 → 只回滚该条，第二条仍被补录并提交。"""
+        from fastapi_app.services.backup import records as records_mod
+
+        fs_files = [
+            {'filename': 'erp_backup_20240101_120000.zip', 'size': 100,
+             'exported_at': '2024-01-01 12:00:00'},
+            {'filename': 'erp_backup_20240102_120000.zip', 'size': 200,
+             'exported_at': '2024-01-02 12:00:00'},
+        ]
+        db = AsyncMock()
+        db.add = MagicMock()
+        # 第一次 flush 失败，第二次成功
+        db.flush = AsyncMock(side_effect=[SQLAlchemyError('flush failed'), None])
+        db.rollback = AsyncMock()
+        db.commit = AsyncMock()
+        db.execute = AsyncMock(return_value=_make_execute_result([]))
+
+        with patch.object(records_mod, 'list_backup_files', return_value=fs_files):
+            with patch('fastapi_app.core.database.get_async_db_context',
+                       _make_db_context_mock(db)):
+                result = await sync_backup_records()
+
+        assert result['backfilled'] == 1, '失败一条后必须继续补录后续文件'
+        assert len(result['errors']) == 1
+        assert db.commit.await_count == 1
+        db.rollback.assert_awaited()
