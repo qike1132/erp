@@ -301,6 +301,19 @@ GATES: tuple[Gate, ...] = (
         "scripts/allowed_semantic_guards.yaml 登记 file + reason",
         accepts_paths=True,
     ),
+    # GAP-1（ENGINEERING_QUALITY_REVIEW_PLAN §8.4）：分层依赖方向此前 100% 依赖人工。
+    # 存量 13 条（schemas→services 8、utils→models 1、api 跨域 4）按基线棘轮记账；
+    # services/models→core 是既有基础设施方向，不计违规。
+    Gate(
+        key="layering",
+        title="分层依赖方向（api→services→models；core 为组合根）",
+        mode=MODE_JSON,
+        script="scripts/check_layering.py",
+        extra_args=("--json",),
+        fix_hint="按 api→services→models 方向调用；schemas/utils 不得 import services；"
+        "api 端点间横向依赖应抽到 services 或公共模块",
+        accepts_paths=True,
+    ),
 )
 
 
@@ -416,6 +429,19 @@ def _json_notes(gate: Gate, text: str) -> tuple[str, ...]:
         scanned = as_int("scanned")
         if scanned is not None:
             parts.append(f"扫描 {scanned} 个文件")
+        return ("；".join(parts),) if parts else ()
+
+    if gate.key == "layering":
+        edges = as_int("edges")
+        parts = []
+        if edges is not None:
+            parts.append(f"扫描 {edges} 条模块边")
+        violations = payload.get("violations") if isinstance(payload, dict) else None
+        if isinstance(violations, list):
+            from collections import Counter
+
+            kinds = Counter(v.get("reason", "?") for v in violations)
+            parts.append("、".join(f"{k} {n} 条" for k, n in kinds.most_common()) or "无违规")
         return ("；".join(parts),) if parts else ()
 
     return ()
@@ -1141,6 +1167,12 @@ _COMPLEX_CLEAN = b"def f(x):\n    return x\n"
 
 # key -> ((违规文件名, 内容), (干净文件名, 内容))
 SELFTEST_FIXTURES: dict[str, tuple[tuple[str, bytes], tuple[str, bytes]]] = {
+    # layering 的探针目录会被当作 `--root`：直接放两个包（pkg_api / pkg_services）
+    # 构造跨层边——services 包反向 import api 包即违规；干净用例只 import 同层模块。
+    "layering": (
+        ("pkg_api/__init__.py", b"def thing():\n    return 1\n"),
+        ("pkg_services/__init__.py", b"def thing():\n    return 1\n"),
+    ),
     "test_db_isolation": (
         ("probe.py", b"from fastapi_app.core.database import get_sync_engine\n"
                      b"engine = get_sync_engine()\n"),
@@ -1211,6 +1243,20 @@ def _selftest_probe_run(gate_key: str, probe_dir: Path) -> tuple[int, str]:
     proc = subprocess.run(
         [sys.executable, str(Path(__file__).resolve()), "--only", gate_key,
          "--probe-dir", str(probe_dir)],
+        cwd=PROJECT_ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=300,
+    )
+    return proc.returncode, ((proc.stdout or "") + (proc.stderr or ""))
+
+
+def _run_script(argv: list[str]) -> tuple[int, str]:
+    """直接跑子脚本（用于不接受 --probe-dir 的门禁做端到端自检）。"""
+    proc = subprocess.run(
+        argv,
         cwd=PROJECT_ROOT,
         capture_output=True,
         text=True,
@@ -1357,6 +1403,27 @@ def run_selftest(gates: tuple[Gate, ...], thresholds: dict[str, int], audit_repo
             probe_dir.mkdir(parents=True, exist_ok=True)
             bad_name, bad_bytes = fixture[0]
             clean_name, clean_bytes = fixture[1]
+            if gate.key == "layering":
+                # 端到端直接调子脚本：探针根下建单一包 probe，services 反向 import api。
+                probe_root = probe_dir / "probe"
+                (probe_root / "api").mkdir(parents=True, exist_ok=True)
+                (probe_root / "services").mkdir(parents=True, exist_ok=True)
+                (probe_root / "api" / "__init__.py").write_bytes(b"def thing():\n    return 1\n")
+                bad = probe_root / "services" / "__init__.py"
+                bad.write_bytes(b"from probe.api import thing\n")
+                rc_bad, out_bad = _run_script(
+                    [sys.executable, str(PROJECT_ROOT / "scripts" / "check_layering.py"),
+                     "--root", str(probe_root)]
+                )
+                report(rc_bad != 0, f"{gate.key}: 人为违规 → 子脚本退出码 {rc_bad}（要求非 0）")
+                report("services → api" in out_bad, f"{gate.key}: 人为违规 → 报告指出 services → api")
+                bad.write_bytes(b"def thing():\n    return 1\n")
+                rc_good, _ = _run_script(
+                    [sys.executable, str(PROJECT_ROOT / "scripts" / "check_layering.py"),
+                     "--root", str(probe_root)]
+                )
+                report(rc_good == 0, f"{gate.key}: 移除违规 → 子脚本退出码 {rc_good}（要求 0）")
+                continue
             (probe_dir / bad_name).write_bytes(bad_bytes)
             rc_bad, out_bad = _selftest_probe_run(gate.key, probe_dir)
             report(rc_bad != 0, f"{gate.key}: 人为违规 → runner 退出码 {rc_bad}（要求非 0）")
