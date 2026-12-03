@@ -7,6 +7,11 @@
 本文件保留全部对外函数名的 re-export,历史调用方
 `from fastapi_app.services.staging_service import X` 保持不变。
 """
+# OCR 文件导入属 OCR 职责（2026-12-03 C3）：直接从未 ocr_service 再导出，
+# 不经 staging.stockout，避免 staging → ocr_service 的反向依赖。
+from fastapi_app.services.ocr_service import (  # noqa: F401
+    import_staging_stockouts_from_file,
+)
 from fastapi_app.services.staging._generic import (  # noqa: F401
     _build_product_map,
     _cached_product_id_map,
@@ -49,6 +54,5 @@ from fastapi_app.services.staging.stockout import (  # noqa: F401
     delete_staging_stockout,
     get_staging_stockouts,
     import_staging_stockouts_from_excel,
-    import_staging_stockouts_from_file,
     update_staging_stockout,
 )

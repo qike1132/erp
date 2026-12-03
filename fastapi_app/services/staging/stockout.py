@@ -498,10 +498,3 @@ async def _recalc_stock_check_by_balance(db: AsyncSession, session_id: str) -> N
             row.stock_check_passed = True
             row.stock_check_message = '结余充足（按包装部入库−已出货）'
 
-async def import_staging_stockouts_from_file(
-    db: AsyncSession, file_content: bytes, session_id: str,
-    filename: str = '', task_id: str = '',
-) -> tuple[int, str, list[str]]:
-    """从 OCR 文件（PDF/图片）导入出货到暂存区 — 委托给 OCR service"""
-    from fastapi_app.services.ocr_service import import_staging_stockouts_from_file as _ocr_import
-    return await _ocr_import(db, file_content, session_id, filename=filename, task_id=task_id)

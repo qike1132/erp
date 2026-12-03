@@ -53,3 +53,7 @@ from fastapi_app.services.ocr._text_parsers import (  # noqa: F401
     _parse_quantity,
     _parse_table_format,
 )
+
+# 2026-12-03 C3：`import_staging_stockouts_from_file` 已在上方从
+# `ocr._import` re-export，此处不再重复定义（重复定义会触发 mypy no-redef，
+# 且掩盖了唯一实现）。`staging_service` 直接引用本门面的同名导出即可。
