@@ -1,6 +1,7 @@
 import axios from 'axios'
 import type { AxiosInstance, InternalAxiosRequestConfig, AxiosResponse, AxiosError } from 'axios'
 import { devLog } from '@/utils/devLog'
+import { extractErrorBody } from './errorBody'
 
 // TODO(技术栈优化): 本模块可考虑用原生 fetch 替代 axios 以减小打包体积。
 // 当前深度依赖 axios 特性（请求/响应拦截器、isAxiosError 类型守卫、retry 退避逻辑），
@@ -141,7 +142,9 @@ service.interceptors.response.use(
       }
     }
     if (error.response?.status === 403) {
-      const detail = (error.response?.data as { detail?: string })?.detail || '权限不足'
+      // 两种错误体（统一 {error:{message}} / 扁平 {detail}）统一走提取函数；
+      // 直接读 data.detail 会让 AppError 体系的 403 退化成默认文案。
+      const detail = extractErrorBody(error.response?.data).message || '权限不足'
       console.warn('[API 403]', detail)
       // M-38（2026-11-21 审计）：请求级静默豁免——轮询/预取类调用方在 config
       // 声明 silent403，避免每 30s 一次的权限弹窗风暴（3s 去重窗只防并发不防周期）。

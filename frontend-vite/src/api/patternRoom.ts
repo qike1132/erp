@@ -10,7 +10,7 @@
  */
 import { get, post, put, del, upload } from './request'
 import type { WithRequired, WithItems, ReplaceField, WithField } from '@/types'
-import type { ChangeLogEntry as GenChangeLogEntry, FieldDiff as GenFieldDiff, RoleBrief as GenRoleBrief, VersionBrief as GenVersionBrief, BatchPartCreateRequest as GenBatchPartCreateRequest, PartCreateRequest as GenPartCreateRequest, PartUpdateRequest as GenPartUpdateRequest, PartFinalVersionRequest as GenPartFinalVersionRequest, ProjectUpdateRequest as GenProjectUpdateRequest, RoleCreateRequest as GenRoleCreateRequest, RoleUpdateRequest as GenRoleUpdateRequest, BatchPartItem as GenBatchPartItem, RoleListResponse as GenRoleListResponse, VersionListResponse as GenVersionListResponse, ChangeLogListResponse as GenChangeLogListResponse, GroupedListResponse as GenGroupedListResponse, PartDetail as GenPartDetail, PartListResponse as GenPartListResponse, PartsByVersionResponse as GenPartsByVersionResponse, PatternMakerGroup as GenPatternMakerGroup, ProjectCreateRequest as GenProjectCreateRequest, ProjectListResponse as GenProjectListResponse, ProjectSummary as GenProjectSummary, VersionDetailResponse as GenVersionDetailResponse } from '@/types/api'
+import type { ChangeLogEntry as GenChangeLogEntry, ChangeRecord as GenChangeRecord, ProjectDetailResponse as GenProjectDetailResponse, FieldDiff as GenFieldDiff, RoleBrief as GenRoleBrief, VersionBrief as GenVersionBrief, BatchPartCreateRequest as GenBatchPartCreateRequest, PartCreateRequest as GenPartCreateRequest, PartUpdateRequest as GenPartUpdateRequest, PartFinalVersionRequest as GenPartFinalVersionRequest, ProjectUpdateRequest as GenProjectUpdateRequest, RoleCreateRequest as GenRoleCreateRequest, RoleUpdateRequest as GenRoleUpdateRequest, BatchPartItem as GenBatchPartItem, RoleListResponse as GenRoleListResponse, VersionListResponse as GenVersionListResponse, ChangeLogListResponse as GenChangeLogListResponse, GroupedListResponse as GenGroupedListResponse, PartDetail as GenPartDetail, PartListResponse as GenPartListResponse, PartsByVersionResponse as GenPartsByVersionResponse, PatternMakerGroup as GenPatternMakerGroup, ProjectCreateRequest as GenProjectCreateRequest, ProjectListResponse as GenProjectListResponse, ProjectSummary as GenProjectSummary, VersionDetailResponse as GenVersionDetailResponse } from '@/types/api'
 
 // ==================== 类型别名 ====================
 
@@ -108,14 +108,17 @@ export type VersionListResponse = WithItems<GenVersionListResponse, 'items', Ver
 /** 字段级差异 */
 export type FieldDiff = Required<GenFieldDiff>
 
-/** 变更记录（版本 diff 元素） */
-export interface ChangeRecord {
-  change_type: ChangeType
-  part_name: string
-  new_value: PartDetail | null
-  old_value: PartDetail | null
-  field_diffs: FieldDiff[] | null
-}
+/** 变更记录（版本 diff 元素）
+ *
+ * 2026-12-03 C5：改为从生成层派生。`GenChangeRecord.field_diffs` 的元素类型就是
+ * `FieldDiff`（= `Required<GenFieldDiff>`），与本地 `FieldDiff` 同一口径；只需把
+ * `change_type` 收窄成枚举、三个可空字段断言为非空。字段清单不再手抄。
+ */
+export type ChangeRecord = WithField<
+  WithRequired<GenChangeRecord, 'new_value' | 'old_value' | 'field_diffs'>,
+  'change_type',
+  ChangeType
+>
 
 /** 版本详情响应
  *
@@ -152,30 +155,34 @@ export type GroupedListResponse = WithRequired<ReplaceField<GenGroupedListRespon
 /** 打样项目列表响应（分页） */
 export type ProjectListResponse = WithItems<Required<GenProjectListResponse>, 'items', ProjectSummary>
 
-/** 打样项目详情响应 */
-export interface ProjectDetailResponse {
-  id: number
-  sequence_no: string
-  product_name: string
-  product_image_url: string | null
-  product_image_thumbnail_url: string | null
-  product_image_blur_url: string | null
-  product_image_file_id: number | null
-  pattern_maker_id: number | null
-  pattern_maker_name: string
-  current_version: string
-  /** 状态：in_progress / completed / cancelled */
-  status: ProjectStatus
-  remark: string
-  created_by_name: string | null
-  created_at: string
-  updated_at: string
-  /** 乐观锁版本号 */
-  version: number
-  parts: PartDetail[]
-  versions: VersionBrief[]
-  roles: RoleBrief[]
-}
+/** 打样项目详情响应
+ *
+ * 2026-12-03 C5：改为从生成层派生。全部标量字段断言必填；`status` 收窄为
+ * `ProjectStatus`；三个数组字段把元素换成本地加强类型（PartDetail / VersionBrief /
+ * RoleBrief）。字段清单只保留在生成层一份。
+ */
+export type ProjectDetailResponse = WithField<
+  WithField<
+    WithField<
+      WithField<
+        WithRequired<
+          GenProjectDetailResponse,
+          'id' | 'sequence_no' | 'product_name' | 'pattern_maker_name' | 'current_version'
+          | 'status' | 'remark' | 'created_at' | 'updated_at' | 'version'
+          | 'parts' | 'versions' | 'roles'
+        >,
+        'status',
+        ProjectStatus
+      >,
+      'parts',
+      PartDetail[]
+    >,
+    'versions',
+    VersionBrief[]
+  >,
+  'roles',
+  RoleBrief[]
+>
 
 // ==================== 请求 Schema ====================
 
