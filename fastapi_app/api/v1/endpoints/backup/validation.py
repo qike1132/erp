@@ -45,6 +45,7 @@ from fastapi_app.schemas.backup import (
 from fastapi_app.services import backup as backup_service
 from fastapi_app.services.backup import BackupFileError
 from fastapi_app.services.backup.records import table_row_count
+from fastapi_app.services.backup.verify.file_integrity import check_backup_files
 from fastapi_app.services.backup.verify.query_service import _infer_type_from_filename
 from fastapi_app.shared_models import User
 
@@ -712,137 +713,14 @@ async def validate_backup_integrity(
             cached_result['cache_hit'] = True
             return cached_result
 
-        # 执行完整性检查
-        details = []
-        corrupted_files = []
-        missing_files = []
-
-        for file_info in backup_files:
-            filename = file_info.get('filename', '')
-            filepath = backup_service.BACKUP_DIR / filename
-
-            try:
-                # 检查文件是否存在
-                if not filepath.exists():
-                    missing_files.append(filename)
-                    details.append({
-                        'filename': filename,
-                        'status': 'missing',
-                        'message': '文件不存在'
-                    })
-                    continue
-
-                # 检查文件大小
-                file_size = filepath.stat().st_size
-                if file_size == 0:
-                    corrupted_files.append(filename)
-                    details.append({
-                        'filename': filename,
-                        'status': 'corrupted',
-                        'message': '文件大小为0',
-                        'size': file_size
-                    })
-                    continue
-
-                # 尝试读取文件
-                try:
-                    # B2-06（2026-10-24 审计）：与 GET /validate 的单文件上限对称——
-                    # 超大备份整读进内存会让巡检打挂 worker（超限记 skipped）。
-                    if filepath.stat().st_size > backup_service.MAX_BACKUP_FILE_SIZE:
-                        details.append({
-                            'filename': filepath.name,
-                            'status': 'skipped',
-                            'message': f'文件超过单文件上限（{backup_service.MAX_BACKUP_FILE_SIZE // (1024 * 1024)}MB），跳过深度验证',
-                        })
-                        continue
-                    content = await asyncio.to_thread(filepath.read_bytes)
-
-                    # 检查是否为加密文件
-                    encrypted = _is_encrypted_data(content)
-
-                    # 如果是加密文件，跳过深度验证（需要密码）
-                    if encrypted:
-                        details.append({
-                            'filename': filename,
-                            'status': 'encrypted',
-                            'message': '文件已加密，跳过深度验证',
-                            'size': file_size,
-                            'encrypted': True
-                        })
-                        continue
-
-                    # 验证文件格式
-                    valid = True
-                    message = '验证通过'
-
-                    if filename.endswith('.zip'):
-                        try:
-                            with zipfile.ZipFile(io.BytesIO(content)) as zip_file:
-                                # 测试ZIP文件完整性
-                                test_result = zip_file.testzip()
-                                if test_result is not None:
-                                    valid = False
-                                    message = f'ZIP文件损坏: {test_result}'
-                                    corrupted_files.append(filename)
-                        except zipfile.BadZipFile as e:
-                            valid = False
-                            message = f'ZIP文件格式错误: {e!s}'
-                            corrupted_files.append(filename)
-
-                    elif filename.endswith('.json'):
-                        try:
-                            json.loads(content.decode('utf-8'))
-                        except json.JSONDecodeError as e:
-                            valid = False
-                            message = f'JSON格式错误: {e!s}'
-                            corrupted_files.append(filename)
-
-                    elif filename.endswith('.enc') and not encrypted:
-                        # M-29（2026-11-21 审计）：内容头探测不出加密的 legacy 裸信封
-                        # （_is_encrypted_data 不猜测）落入此分支——不能按「验证通过」
-                        # 放行，否则损坏的 legacy 加密备份被巡检判有效，灾难时才暴露。
-                        valid = False
-                        message = '加密格式未识别（legacy 裸信封？），未验证，需人工确认'
-                        status = 'unverified'
-                    else:
-                        status = 'valid' if valid else 'invalid'
-                    details.append({
-                        'filename': filename,
-                        'status': status,
-                        'message': message,
-                        'size': file_size,
-                        'encrypted': encrypted,
-                        'valid': valid
-                    })
-
-                except Exception as e:  # broad-except: 端点层兜底捕获所有异常并转为 HTTP 响应
-                    corrupted_files.append(filename)
-                    details.append({
-                        'filename': filename,
-                        'status': 'corrupted',
-                        'message': f'读取失败: {e!s}',
-                        'size': file_size,
-                        'error': str(e)
-                    })
-
-            except Exception as e:  # broad-except: 端点层兜底捕获所有异常并转为 HTTP 响应
-                details.append({
-                    'filename': filename,
-                    'status': 'error',
-                    'message': f'检查过程中发生错误: {e!s}',
-                    'error': str(e)
-                })
-
-        # Z05-R9：只把 status=valid 计入有效；加密文件未做深度验证，单列为 unverified，
-        # 不再用「总数 - 损坏 - 缺失」把 encrypted/error 混进 valid。
-        # M-29：legacy 裸信封（未识别加密）也计 unverified——不是损坏，也不是有效。
-        valid_files = sum(1 for d in details if d.get('status') == 'valid')
-        unverified_files = sum(
-            1 for d in details if d.get('status') in ('encrypted', 'unverified')
-        )
-        invalid_files = sum(
-            1 for d in details if d.get('status') in ('invalid', 'corrupted', 'missing', 'error')
-        )
+        # 执行完整性检查（文件 IO 与格式校验在 service 层，端点只做缓存与响应）
+        check = await asyncio.to_thread(check_backup_files, backup_files)
+        details = check['details']
+        corrupted_files = check['corrupted_files']
+        missing_files = check['missing_files']
+        valid_files = check['valid_files']
+        unverified_files = check['unverified_files']
+        invalid_files = check['invalid_files']
 
         result = {
             'success': True,
