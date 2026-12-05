@@ -122,7 +122,13 @@ async def trigger_full_backup(
     # H3: 密码不进 ARQ 队列（任务参数会被序列化到 Redis 队列、对任何能读 Redis
     # 的人可见），改写入一次性短 TTL 侧信道键，任务消费时原子取走。
     # 写入失败继续入队：任务侧拿不到密码时按既有 fail-safe 降级为不加密。
-    if password:
+    #
+    # M-10（2026-12-05 审计）：原先只看「是否传了密码」，不看总开关决议结果。
+    # 总开关**关闭**时传密码：`_eff_encrypt=False` → 超管闸门不触发 → 密码仍被
+    # base64 写入 `erp:backup_task_pwd:<task_id>` 10 分钟，而它**注定被丢弃**
+    # （任务侧按 fail-safe 降级为不加密）。任何能读 Redis 者可还原。
+    # 上面注释「在写密码侧信道之前拦」只覆盖了 `effective_encrypt=True` 的路径。
+    if password and _eff_encrypt:
         from fastapi_app.core.backup_progress import store_task_password
         try:
             await store_task_password(task_id, password)

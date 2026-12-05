@@ -353,5 +353,70 @@ Get-ChildItem logs\*.log.1 | Sort-Object LastWriteTime -Descending | Select-Obje
 
 ---
 
+## 6. 迁移后必跑：`VALIDATE CONSTRAINT`（M-19，2026-12-05 审计）
+
+### 为什么需要这一节
+
+迁移 129 / 130 都用 `ADD CONSTRAINT ... NOT VALID` 规避全表扫（`NOT VALID` 只取
+短暂 ACCESS EXCLUSIVE 锁、**不扫描存量行**）。这是**刻意**的分工：`VALIDATE` 要做
+一次全表扫描（SHARE UPDATE EXCLUSIVE，不阻塞读写但占 I/O），按
+`migrations/versions/README.md`「大表回填模板」的要求应放独立维护窗口。
+
+**但此前没有任何 runbook / 发布清单条目要求补跑 `VALIDATE CONSTRAINT`** ——
+仓库里 `VALIDATE CONSTRAINT` 的 8 处全在 2026-10-01 的 061 迁移与旧文档里，
+无一条指向 129/130。后果：迁移上线后 `pg_constraint.convalidated` 永久为 `false`：
+
+1. 优化器不做 FK 约束推导 / join elimination；
+2. 任何按 `convalidated` 判断「FK 是否生效」的巡检/审计工具会误判为「未启用」；
+3. **129 的 `ON DELETE SET NULL` 对存量行不生效** —— 产品删除时存量产量记录会
+   **直接违反 FK 报错**（不是置 NULL）。`product_service.delete_product` 靠
+   `ON DELETE SET NULL` 保住产量记录归属，这一层对存量失效。
+
+### 上线后必跑清单（低峰窗口）
+
+```sql
+-- 迁移 129：daily_production_record.product_id 外键
+ALTER TABLE daily_production_record VALIDATE CONSTRAINT fk_dpr_product_id;
+
+-- 迁移 130：4 条外键的删除策略显式化
+ALTER TABLE purchase_order VALIDATE CONSTRAINT fk_purchase_order_supplier;
+ALTER TABLE purchase_order VALIDATE CONSTRAINT fk_purchase_order_customer;
+ALTER TABLE purchase_order VALIDATE CONSTRAINT fk_purchase_order_created_by;
+ALTER TABLE order_item     VALIDATE CONSTRAINT fk_order_item_product;
+```
+
+### 执行前先核对（只读）
+
+```sql
+-- 存量违例行数：> 0 时 VALIDATE 会失败，需先清数据
+SELECT count(*) FROM daily_production_record d
+ WHERE d.product_id IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM product p WHERE p.id = d.product_id);
+
+-- 当前 convalidated 状态（应为 f，VALIDATE 后变 t）
+SELECT c.conname, t.relname, c.convalidated
+  FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid
+ WHERE c.contype = 'f' AND NOT c.convalidated
+   AND t.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = 'public');
+```
+
+**实测（2026-12-05 只读）**：生产 `daily_production_record` 孤儿 `product_id` **1 条**
+（`id=20033, product_id=20860, product_name='测试'` → 测试数据）；`convalidated=false`
+**0 条**（129/130 尚未应用）。
+
+### 建议的会话级保护
+
+129/130 的 `ADD CONSTRAINT ... NOT VALID` **无 `lock_timeout`**，有长事务时会无限等锁。
+发布时建议在会话级设：
+
+```sql
+SET lock_timeout = '5s';   -- 不改代码，仅本次会话
+```
+
+**实测（2026-12-05 只读）**：生产表极小（`purchase_order`=10 / `order_item`=16 /
+`daily_production_record`=15），长事务 0 条 → 锁风险实际不存在。
+
+---
+
 > 本文档的技能树位置：`docs/runbooks/service-lifecycle.md`。
 > 若发现本文与实测不符，**以实测为准并立即修正本文** —— 一份过期的 Runbook 比没有更危险。

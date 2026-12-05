@@ -103,7 +103,15 @@ async def orchestrate_batch_stockouts(db: AsyncSession, stockouts_data: list[dic
     try:
         await cache_mgr.invalidate(
             InvalidationStrategy.DOMAIN,
-            CacheDomain.ORDER_AND_INVENTORY | CacheDomain.REPORT,
+            # M-01（2026-12-05 审计）：补 `CacheDomain.STOCKOUT` —— 与上面 stockin 版
+            # （:88）逐字对齐。原实现只发 ORDER_AND_INVENTORY|REPORT，漏了
+            # `stockouts:*`（`get_stockouts` 的 key_prefix='stockouts:list'，ttl=30）。
+            # 全仓 grep 确认**没有任何路径**用 CacheDomain.STOCKOUT 失效该缓存，
+            # 而批量出库端点也不走 `invalidate_stock_and_order()` / `batch_import_cache`
+            # 这两条覆盖它的路径 → 批量创建独立出货行后 30 秒内打开 /stock/out/list
+            # 会看到旧列表（纯展示陈旧，TTL 自愈）。
+            # 不涉及抵扣行：`get_stockouts` 强制 `StockOut.stockin_id.is_(None)`。
+            CacheDomain.ORDER_AND_INVENTORY | CacheDomain.STOCKOUT | CacheDomain.REPORT,
         )
         # 失效 dashboard 统计缓存（stockout_today 受影响）
         await cache_mgr.invalidate_dashboard()

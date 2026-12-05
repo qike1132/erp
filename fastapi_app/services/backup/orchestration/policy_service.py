@@ -70,7 +70,10 @@ class BackupPolicyService:
             'retention_count': retention_count(),
 
             # 加密设置
-            'encryption_enabled': os.environ.get('BACKUP_ENCRYPTION_ENABLED', 'false').lower() == 'true',
+            # H-01(2026-12-05 审计): 必须 .strip(),与 core/config.py:258 的启动校验
+            # 及 _constants.py:68 的运行时口径逐字一致——否则策略页显示的「已加密」
+            # 会与实际备份行为分叉(尾部空格时启动校验 true、运行时 false)。
+            'encryption_enabled': os.environ.get('BACKUP_ENCRYPTION_ENABLED', 'false').strip().lower() == 'true',
             'encryption_algorithm': os.environ.get('BACKUP_ENCRYPTION_ALGORITHM', 'AES256'),
             'encryption_key_path': os.environ.get('BACKUP_ENCRYPTION_KEY_PATH', ''),
 

@@ -346,7 +346,11 @@ async def create_product(db: AsyncSession, name: str, barcode: str | None,
 
     await db.flush()
     await db.refresh(product)
-    await cache_mgr.invalidate(InvalidationStrategy.DOMAIN, CacheDomain.ORDER_AND_INVENTORY | CacheDomain.PRODUCT | CacheDomain.STOCKIN)
+    await cache_mgr.invalidate(InvalidationStrategy.DOMAIN, CacheDomain.ORDER_AND_INVENTORY | CacheDomain.PRODUCT | CacheDomain.STOCKIN
+        # M-14（2026-12-05 审计）：补 REPORT —— 产品改名后报表五个 tab 的「产品名称」
+        # 列陈旧最多 30s（reports:* ttl=30；报表用 COALESCE(p.name, oi.product_name)
+        # 显示产品名）。纯展示、TTL 短，但 PRODUCT 域的 pattern 里没有 reports:*。
+        | CacheDomain.REPORT)
     _schedule_post_commit(db, _invalidate_product_list_cache)
     _schedule_post_commit(db, _invalidate_product_search_cache)
     logger.info(f'产品添加成功：{name}，初始库存：{initial_stock}')
@@ -516,7 +520,11 @@ async def update_product(db: AsyncSession, product_id: int, name: str | None,
             raise ValueError(f'产品名称"{name or product.name}"已存在，每个产品名称必须是唯一的！') from e
         raise
     await db.refresh(product)
-    await cache_mgr.invalidate(InvalidationStrategy.DOMAIN, CacheDomain.ORDER_AND_INVENTORY | CacheDomain.PRODUCT | CacheDomain.STOCKIN)
+    await cache_mgr.invalidate(InvalidationStrategy.DOMAIN, CacheDomain.ORDER_AND_INVENTORY | CacheDomain.PRODUCT | CacheDomain.STOCKIN
+        # M-14（2026-12-05 审计）：补 REPORT —— 产品改名后报表五个 tab 的「产品名称」
+        # 列陈旧最多 30s（reports:* ttl=30；报表用 COALESCE(p.name, oi.product_name)
+        # 显示产品名）。纯展示、TTL 短，但 PRODUCT 域的 pattern 里没有 reports:*。
+        | CacheDomain.REPORT)
     _schedule_post_commit(db, _invalidate_product_list_cache)
     _schedule_post_commit(db, _invalidate_product_search_cache)
     _schedule_blind_box_resync_if_changed(db, product, product_id, blind_box_before)
@@ -611,7 +619,11 @@ async def delete_product(db: AsyncSession, product_id: int) -> None:
         # 统一转成业务错误，避免端点返回 500。
         logger.warning('删除产品被外键阻塞：product_id=%s err=%s', product_id, e.orig)
         raise ProductHasRelatedRecordsError(product_name) from e
-    await cache_mgr.invalidate(InvalidationStrategy.DOMAIN, CacheDomain.ORDER_AND_INVENTORY | CacheDomain.PRODUCT | CacheDomain.STOCKIN)
+    await cache_mgr.invalidate(InvalidationStrategy.DOMAIN, CacheDomain.ORDER_AND_INVENTORY | CacheDomain.PRODUCT | CacheDomain.STOCKIN
+        # M-14（2026-12-05 审计）：补 REPORT —— 产品改名后报表五个 tab 的「产品名称」
+        # 列陈旧最多 30s（reports:* ttl=30；报表用 COALESCE(p.name, oi.product_name)
+        # 显示产品名）。纯展示、TTL 短，但 PRODUCT 域的 pattern 里没有 reports:*。
+        | CacheDomain.REPORT)
     _schedule_post_commit(db, _invalidate_product_list_cache)
     _schedule_post_commit(db, _invalidate_product_search_cache)
     logger.info(f'产品删除成功：{product.name}')

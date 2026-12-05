@@ -60,9 +60,10 @@ TARGETS = [
     ('order_item', 'product_id', 'product', 'id', 'RESTRICT', 'fk_order_item_product'),
 ]
 
-_FIND_CONSTRAINT = sa.text(
+#: 查某表某列上的现有 FK 及其删除策略（H-02 幂等判定需要 ``confdeltype``）。
+_FIND_CONSTRAINT_WITH_ONDELETE = sa.text(
     """
-    SELECT c.conname
+    SELECT c.conname, c.confdeltype
       FROM pg_constraint c
       JOIN pg_class t ON t.oid = c.conrelid
       JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY (c.conkey)
@@ -83,9 +84,31 @@ def _q(identifier: str) -> str:
     return f'"{identifier}"'
 
 
-def _existing_fk_name(bind, table: str, column: str) -> str | None:
-    rows = bind.execute(_FIND_CONSTRAINT, {'table': table, 'column': column}).all()
-    return rows[0][0] if rows else None
+def _existing_fk_ondelete(bind, table: str, column: str) -> tuple[str, str] | None:
+    """查现有 FK 的 (约束名, confdeltype)。
+
+    ``confdeltype`` 是 pg_constraint 的删除策略码：'a'=NO ACTION、'r'=RESTRICT、
+    'c'=CASCADE、'n'=SET NULL、'd'=SET DEFAULT。
+
+    H-02（2026-12-05 审计）：`upgrade()` 原先只按列查约束名，第二次运行会查到
+    **自己上次建的** `fk_*`，于是 DROP 掉新约束再 ADD —— 中间留出**无外键窗口**，
+    期间并发删除 supplier/customer/user 行不会被拦，产生孤儿；`ADD ... NOT VALID`
+    不扫存量 → 孤儿永久留存且无告警。`DROP CONSTRAINT` 取 ACCESS EXCLUSIVE、
+    无法 CONCURRENTLY。downgrade 有同一问题。
+    """
+    rows = bind.execute(_FIND_CONSTRAINT_WITH_ONDELETE,
+                        {'table': table, 'column': column}).all()
+    return (rows[0][0], rows[0][1]) if rows else None
+
+
+#: ``confdeltype`` 码 → SQL 里的 ON DELETE 写法（用于幂等判定）。
+_ONDELETE_CODE = {
+    'a': 'NO ACTION',
+    'r': 'RESTRICT',
+    'c': 'CASCADE',
+    'n': 'SET NULL',
+    'd': 'SET DEFAULT',
+}
 
 
 def upgrade() -> None:
@@ -94,7 +117,13 @@ def upgrade() -> None:
 
     bind = op.get_bind()
     for table, column, ref_table, ref_column, ondelete, new_name in TARGETS:
-        old_name = _existing_fk_name(bind, table, column)
+        existing = _existing_fk_ondelete(bind, table, column)
+        # H-02 幂等守卫：约束已是目标形态（同名 + 同 ondelete）则跳过，
+        # 避免重跑时「DROP 自己刚建的再 ADD」留出无外键窗口。
+        if existing and existing[0] == new_name and _ONDELETE_CODE.get(existing[1]) == ondelete:
+            logger.info('[D7] %s.%s 已是 %s（%s），跳过', table, column, ondelete, new_name)
+            continue
+        old_name = existing[0] if existing else None
         if old_name:
             op.execute(f'ALTER TABLE {_q(table)} DROP CONSTRAINT {_q(old_name)}')
         op.execute(
@@ -112,7 +141,13 @@ def downgrade() -> None:
 
     bind = op.get_bind()
     for table, column, ref_table, ref_column, _ondelete, new_name in TARGETS:
-        current = _existing_fk_name(bind, table, column)
+        existing = _existing_fk_ondelete(bind, table, column)
+        # H-02 幂等守卫（downgrade 侧）：已是「无显式 ondelete」形态则跳过，
+        # 避免重跑时 DROP 自己刚建的再 ADD 留出无外键窗口。
+        if existing and existing[0] == new_name and existing[1] == 'a':
+            logger.info('[D7] %s.%s 已回滚为 NO ACTION（%s），跳过', table, column, new_name)
+            continue
+        current = existing[0] if existing else None
         if current:
             op.execute(f'ALTER TABLE {_q(table)} DROP CONSTRAINT {_q(current)}')
         # 恢复为不声明 ondelete 的等价形态（NO ACTION）

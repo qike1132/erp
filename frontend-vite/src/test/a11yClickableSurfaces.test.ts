@@ -13,8 +13,9 @@
  *
  * 断言方式：挂载组件、派发**真实键盘事件**、检查 emit —— 不读源码文本。
  */
-import { describe, it, expect } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { describe, it, expect, vi } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { createPinia } from 'pinia'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 
@@ -142,14 +143,50 @@ describe('BomCopyDialog 可选中项（F3）', () => {
 
 describe('OutsourceOrderTab 查看工序（F3）', () => {
   it('查看工序是可聚焦的 button', async () => {
-    const OutsourceOrderTab = (await import('@/views/outsource/components/OutsourceOrderTab.vue')).default
-    // 该组件的 props 是筛选条件（不是 orders）：空列表由内部查询结果决定
-    const w = mount(OutsourceOrderTab, {
-      ...mountOpts(),
-      props: { productFilter: '', customerFilter: '' },
-    })
-    // 空列表时不应有入口；能渲染出表格时入口必须是 button（结构性断言）
-    const badges = w.findAll('.oso-proc-badge')
-    for (const b of badges) expect(b.element.tagName).toBe('BUTTON')
+    // M-25（2026-12-05 审计）：原用例**恒真** —— `orders` 来自内部
+    // `useOutsourceOrders` 查询且未 mock，列表为空 → `badges` 为 `[]` →
+    // `for...of` 零次执行 → 断言恒过。docstring 自认「空列表时不应有入口」，
+    // 把「渲染不出表格」当成了常态，于是「查看工序入口不是 button」这个
+    // 缺陷类型**零覆盖**。
+    //
+    // 现改为 mock `outsourceApi.orders` 返回一条订单，断言徽标**确实渲染**且是
+    // BUTTON。变异锚点：把 OutsourceOrderTab.vue 的
+    // `<button class="oso-proc-badge">` 改回 `<span>`，本用例必须变红。
+    const { outsourceApi } = await import('@/api/outsource')
+    const spy = vi.spyOn(outsourceApi, 'orders').mockResolvedValue({
+      data: [{
+        id: 1,
+        order_no: 'PO-20261205-0001',
+        customer_name: '测试客户',
+        product_name: '测试产品',
+        type: 'order',
+        quantity: 100,
+        process_count: 3,
+        status: 'pending',
+      }],
+      total: 1,
+    } as never)
+
+    try {
+      const OutsourceOrderTab = (await import('@/views/outsource/components/OutsourceOrderTab.vue')).default
+      const w = mount(OutsourceOrderTab, {
+        ...mountOpts(),
+        props: { productFilter: '', customerFilter: '' },
+      })
+      // 等 TanStack Query 的异步查询落定
+      await flushPromises()
+      await nextTick()
+
+      const badges = w.findAll('.oso-proc-badge')
+      // 关键：必须真的有徽标（否则本用例又退化成恒真）
+      expect(badges.length, 'mock 返回了 1 条订单，必须渲染出「查看工序」入口').toBeGreaterThan(0)
+      for (const b of badges) {
+        expect(b.element.tagName).toBe('BUTTON')
+        // 键盘可达：button 默认可聚焦；显式断言 tabindex 未被置为 -1
+        expect(b.attributes('tabindex')).not.toBe('-1')
+      }
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

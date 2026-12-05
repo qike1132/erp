@@ -22,6 +22,7 @@ from __future__ import annotations
 import logging
 from decimal import Decimal
 
+from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
 from sqlalchemy import text as sa_text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -247,3 +248,60 @@ async def resync_po_sku_spare(db: AsyncSession, po_ids, spare_rate: float | None
         row.spare_rate = None if rate is None else Decimal(str(rate))
         row.spare_qty = Decimal(calc_spare_quantity(row.order_qty, rate))
     return len(rows)
+
+
+async def invalidate_po_sku_for_order(db: AsyncSession, order_id: int) -> int:
+    """删掉某客户订单在**pending** 采购单里的逐 SKU 快照行，返回删除行数。
+
+    M-02（2026-12-05 审计）：删订单明细（非末项）或改其数量后，**没有任何路径**
+    重算 ``purchase_order_sku`` 快照 —— ``write_po_sku_rows`` 只在
+    ``purchase_order_generate`` 生成采购单时调用；``resync_po_sku_spare`` 只重算
+    ``spare_qty`` 不动 ``order_qty``；``order/commands.py`` 零 ``PurchaseOrderSku`` 引用。
+
+    后果：``order_qty`` 停在旧值 → ``bom_sync._load_sku_lines``（优先读快照）按旧量
+    重建明细，**下次保存 BOM 会把已删 SKU 的物料按旧数量重新写回采购单**；
+    ``beile`` 展示旧量；``purchase_order.product_quantity`` 与 ``Σ order_qty``
+    的恒等式被破坏。
+
+    修法取「失效而非重建」：删掉快照行后，``bom_sync._load_sku_lines_map`` 的
+    **三层回退链**（po_sku 快照 → ``fetch_po_sku_lines_map`` 从 OrderItem 现算 →
+    订单级单行）会自动落到第二层，按**当前** OrderItem 重新算出正确的逐 SKU 量。
+    比「重写快照」安全：不重建、不碰 completed 单、不引入新的写入路径。
+
+    只删 pending 单：completed 快照是刻意冻结的（PO-2611 事故的修法，见
+    ``bom_sync._inherit_fields`` 注释），删掉会破坏「已完成采购单的可追溯性」。
+    """
+    if not order_id or not await po_sku_available(db):
+        return 0
+    from fastapi_app.shared_models import PurchaseOrder
+
+    rows = (await db.execute(
+        select(PurchaseOrderSku.po_id)
+        .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderSku.po_id)
+        .where(
+            PurchaseOrderSku.source_order_id == order_id,
+            PurchaseOrderSku.source_record_type == 'order',
+            PurchaseOrder.status == 'pending',
+        )
+    )).scalars().all()
+    po_ids = [pid for pid in dict.fromkeys(rows) if pid]
+    if not po_ids:
+        return 0
+
+    result = await db.execute(
+        sa_delete(PurchaseOrderSku).where(
+            PurchaseOrderSku.po_id.in_(po_ids),
+            PurchaseOrderSku.source_order_id == order_id,
+            PurchaseOrderSku.source_record_type == 'order',
+        )
+    )
+    # `AsyncSession.execute()` 的类型标注是 `Result`（无 rowcount），实际 DELETE
+    # 返回的是 `CursorResult`。rowcount 只用于日志与返回值，不影响正确性，
+    # 故用 getattr 安全取值（驱动未提供时记 0）。
+    deleted = int(getattr(result, 'rowcount', 0) or 0)
+    logger.info(
+        '已失效订单 %s 在 %d 张 pending 采购单的逐 SKU 快照（%d 行），'
+        'bom_sync 将回退到 OrderItem 现算',
+        order_id, len(po_ids), deleted,
+    )
+    return deleted

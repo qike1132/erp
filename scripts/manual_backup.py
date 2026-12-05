@@ -67,9 +67,22 @@ def _latest_backup() -> tuple[Path | None, datetime | None]:
     # health_check_service 同源缺陷）。
     # ⚠️ 不能用 `'*.zip*'`：那会连 `.zip.meta` **边车的**一起命中，而边车写完在 zip
     # 之后、mtime 更新 → 「最新备份」会显示成 365 字节的 sidecar。锚定这两种后缀。
+    #
+    # M-11（2026-12-05 审计）：前缀改用 `BACKUP_NAME_PREFIXES` 单一真相源。
+    # 原实现硬编码 `erp_backup_*`，而生产实际落盘是 `erp_auto_daily_*.zip.enc`
+    # （8 份全部如此，0 份 `erp_backup_*`）→ 本脚本在生产机上**恒报「未找到任何
+    # 备份产物」**，运维用它判断「有没有可用备份」会得出假阴性。
+    # `BACKUP_NAME_PREFIXES` 与 `records.py:44` / `cleanup/service.py:38` 同源，
+    # 避免第三份硬编码副本（AGENTS §8 第二真相源）。
     zips: list[Path] = []
-    for pat in ('erp_backup_*.zip', 'erp_backup_*.zip.enc'):
-        zips.extend(backup_dir.glob(pat))
+    try:
+        from fastapi_app.services.backup._constants import BACKUP_NAME_PREFIXES
+        prefixes = tuple(BACKUP_NAME_PREFIXES)
+    except Exception:  # defensive: 常量不可用时退回旧硬编码，保证脚本仍能跑
+        prefixes = ('erp_backup_',)
+    for prefix in prefixes:
+        for suffix in ('.zip', '.zip.enc'):
+            zips.extend(backup_dir.glob(f'{prefix}*{suffix}'))
     zips.sort(key=lambda p: p.stat().st_mtime)
     if not zips:
         return None, None

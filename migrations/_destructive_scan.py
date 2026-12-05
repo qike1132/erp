@@ -102,6 +102,23 @@ def _callee_name(node: ast.Call) -> str | None:
     return None
 
 
+def _norm_call_name(name: str | None) -> str | None:
+    """去掉调用名的前导下划线，让私有 helper 与公开名等价。
+
+    B-02（2026-12-05 审计）：`_DDL_WRAPPER_CALLS` 只收无下划线的 `run_concurrently`，
+    而迁移 127/128 实际用的全是 `_run_concurrently` —— 白名单不命中，
+    走 `elif name in _RAW_SQL_CALLS` 落空 → **5 条 `DROP INDEX CONCURRENTLY`
+    全部 0 命中**，破坏性 DDL 棘轮门禁对这两个迁移恒绿。
+
+    私有 helper（`_` 前缀）是同一语义的实现细节，不该让门禁失效。
+    只剥前导下划线，不改其余部分：`run_concurrently` / `_run_concurrently` 等价，
+    `_x` 与 `x` 等价，但 `run_concurrently_v2` 不会误配 `run_concurrently`。
+    """
+    if name is None:
+        return None
+    return name.lstrip('_') or name
+
+
 def _render_str_node(node: ast.AST) -> str | None:
     """把字符串表达式渲染成可判定的文本。
 
@@ -156,7 +173,12 @@ def scan_source(source: str) -> list[str]:
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
-        name = _callee_name(node)
+        raw_name = _callee_name(node)
+        if raw_name is None:
+            continue
+        # B-02：私有 helper（`_` 前缀）与公开名等价，否则 `_run_concurrently`
+        # 会绕过白名单让门禁恒绿。
+        name = _norm_call_name(raw_name)
         if name is None:
             continue
         if name in _DESTRUCTIVE_CALLS:

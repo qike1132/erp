@@ -49,6 +49,32 @@ async def _safe_invalidate_purchase_cache():
     await cache_mgr.invalidate(InvalidationStrategy.PURCHASE)
 
 
+async def _invalidate_po_sku_snapshot(db, order_id: int) -> int:
+    """失效该订单在 pending 采购单里的逐 SKU 快照（失败仅记警告，不阻断主流程）。
+
+    M-02（2026-12-05 审计）：删/改订单明细后**没有任何路径**重算
+    ``purchase_order_sku`` —— ``write_po_sku_rows`` 只在生成采购单时调用，
+    ``resync_po_sku_spare`` 只重算 ``spare_qty`` 不动 ``order_qty``，
+    ``commands.py`` 原本零 ``PurchaseOrderSku`` 引用。后果见
+    ``purchase_order_sku.invalidate_po_sku_for_order`` docstring。
+
+    延迟 import：``order`` 与 ``purchase`` 之间已有循环依赖边界
+    （``purchase_center_service`` 订阅 ORDER_DELETED 事件来解耦），不在模块顶层引。
+
+    失败不抛：快照失效是「让下游回退到 OrderItem 现算」，失败最坏是继续用旧快照
+    （即修复前的行为），不该让删单/改单整体失败。
+    """
+    try:
+        from fastapi_app.services.purchase_order_sku import invalidate_po_sku_for_order
+        return await invalidate_po_sku_for_order(db, order_id)
+    except Exception as exc:  # defensive: 快照失效失败不阻断删单/改单
+        logger.warning(
+            "逐 SKU 快照失效失败 order_id=%s: %s（下游将继续用旧快照）",
+            order_id, exc, exc_info=True,
+        )
+        return 0
+
+
 async def _invalidate_order_domains() -> None:
     """失效订单/库存与报表域缓存（供 post-commit 兜底回调复用）。
 

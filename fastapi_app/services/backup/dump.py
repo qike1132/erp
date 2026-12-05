@@ -115,7 +115,16 @@ async def run_pg_dump(output_path: Path, snapshot_id: str | None = None) -> dict
         # 构建 pg_dump 命令参数
         pg_dump_args = [
             resolve_pg_tool('pg_dump'), '-h', db_host, '-p', db_port, '-U', db_user, '-d', db_name,
-            '--no-owner', '--no-privileges'
+            '--no-owner', '--no-privileges',
+            # B-01（2026-12-05 审计）：排除非 trusted 扩展。
+            # pg_dump 默认把 `CREATE EXTENSION` 写进 dump，而还原用 DB_USER（最小权限、
+            # 非超级用户）+ `ON_ERROR_STOP=1`——`pg_stat_statements` 等非 trusted 扩展
+            # 只有超级用户能建，该语句失败即**整个导入中止**（实测三次恢复演练全部
+            # `overall_success: false`，错误 `创建扩展 "pg_stat_statements" 权限不够`）。
+            # 生产还原（`restore_database`）与演练（`recovery_test_service._psql_import`）
+            # 用同一账号同一参数，故生产还原会在同一处失败。
+            # 排除后 dump 不含该语句，还原不再依赖超级用户。
+            '--exclude-extension=pg_stat_statements',
         ]
 
         # 如果提供了快照 ID，使用 --snapshot 参数

@@ -199,7 +199,18 @@ def main() -> int:
     if drift.any():
         print('\n[FAIL] 存在结构漂移：按上面清单核对迁移是否真的执行过（可能是 stamp 出来的状态）')
         return 1
-    print('\n[PASS] 未发现结构漂移')
+    if args.against_db:
+        print('\n[PASS] 未发现结构漂移（ORM vs 实际库，含表/列/索引存在性）')
+    else:
+        # M-17（2026-12-05 审计）：--orm-only 的 PASS 必须说清覆盖边界。
+        # 原文案「未发现结构漂移」会让人误以为「库结构与迁移终态一致」，而本模式
+        # 只查「ORM 有表、迁移链无 create_table」一个方向，**列级与索引级完全不比**
+        # （见 check_orm_vs_migrations 的 :123-124 注释「列级不做，静态抓取误报率高」）。
+        # 而 stamp 漂移最典型的形态恰恰是**缺列/缺索引** —— 正是本模式不查的那部分。
+        # 真正能查缺列的是 --against-db（需 DATABASE_URL，且未接入任何门禁）。
+        print('\n[PASS] 未发现结构漂移（**仅表级粗查**）')
+        print('       ⚠ 本模式不比对列与索引 —— stamp 漂移最典型的「缺列/缺索引」查不出来。')
+        print('       要核「库结构与迁移终态是否一致」请用 --against-db（需 DATABASE_URL）。')
     return 0
 
 

@@ -58,12 +58,24 @@ def _build_order_entity(
     )
 
 def _order_extra_updates(entity, data: dict, _db: AsyncSession) -> None:
+    # M-22（2026-12-05 审计）：显式 `null` 会穿过 Pydantic
+    # （`schemas/staging.py:30` `quantity: int | None = Field(None, gt=0)` —— `None`
+    # 满足 `int | None`，而 `gt=0` 只校验非 None 值），到这里 `int(None)` 抛
+    # **TypeError**，而 `db_transaction` 的 `except ValueError` 不接 → 冒泡成 **500**
+    # （而非 400）。`deduct_quantity` 同理。
+    #
+    # 修法：把 None 显式转成 ValueError，让它走 400 通道。**不改变**「字段缺省 =
+    # 不修改」的语义（`if 'quantity' in data` 仍只看键是否存在）。
     if 'quantity' in data:
+        if data['quantity'] is None:
+            raise ValueError('数量不能为空')
         qty = int(data['quantity'])
         validate_quantity_range(qty)
     if 'deduct_stock' in data:
         entity.deduct_stock = bool(data['deduct_stock'])
     if 'deduct_quantity' in data:
+        if data['deduct_quantity'] is None:
+            raise ValueError('抵扣数量不能为空')
         deduct_qty = int(data['deduct_quantity'])
         if deduct_qty < 0:
             raise ValueError('抵扣数量不能为负数')

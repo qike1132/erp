@@ -850,6 +850,21 @@ async def sync_backup_records() -> dict:
             # 2b. 清理孤立：DB 有记录但文件不存在
             for r in rows:
                 if r.filename and r.filename not in fs_filenames:
+                    # M-08（2026-12-05 审计）：删除前独立复核文件是否真不在盘上。
+                    # `fs_filenames` 的唯一来源是 `list_backup_files()`，而它由
+                    # `_is_backup_file` 的「前缀 + 后缀」白名单决定 —— 任何让白名单
+                    # 拒掉真实备份的**格式变更**都会让这里把该备份的 DB 记录当孤儿
+                    # 静默删掉（历史事故：毫秒后缀击穿解析 → 新全量被当孤儿连带删增量）。
+                    # 加 `Path.exists()` 复核后，「白名单漏识别」与「文件真不存在」
+                    # 被区分开：前者保留记录 + warning，后者照旧清理。
+                    if (BACKUP_DIR / r.filename).exists():
+                        logger.warning(
+                            '备份记录同步：%s 不在 list_backup_files() 结果里但文件存在，'
+                            '疑似命名白名单漏识别 —— 保留该记录（未按孤立清理）',
+                            r.filename,
+                        )
+                        result.setdefault('unrecognized', []).append(r.filename)
+                        continue
                     try:
                         await db.execute(sa_delete(BackupRecord).where(BackupRecord.id == r.id))
                         await db.commit()  # 每条删除成功后立即提交，避免后续失败回滚已成功记录

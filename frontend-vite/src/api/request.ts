@@ -317,7 +317,17 @@ export function get<T>(
     if (options.signal.aborted) controller.abort()
     else options.signal.addEventListener('abort', onCallerAbort, { once: true })
   }
-  const raw = service.get<T>(url, { params, signal: controller.signal })
+  // H-03（2026-12-05 审计）：`silent403` 必须透传给 axios config。
+  // 原实现只在类型声明里出现、从未被读取 —— 拦截器（:188）读的
+  // `error.config.silent403` 因此恒为 undefined，M-38 声称的「请求级静默豁免」
+  // 从未生效。后果：`notificationApi.unreadCount()`（唯一声明 silent403 的调用方，
+  // 由 30s 轮询驱动、NotificationBell 常驻挂载）在无通知权限的用户上
+  // **每 30 秒弹一次「权限不足」**（3s 去重窗只防并发不防周期）。
+  const raw = service.get<T>(url, {
+    params,
+    signal: controller.signal,
+    ...(options?.silent403 ? { silent403: true } : {}),
+  } as Parameters<typeof service.get>[1])
   const p = _silenceCanceled(raw)
   _inflightGet.set(key, p)
   // finally 会派生一个与原 Promise 同状态的新 Promise；若原请求失败（403/401/网络错误），

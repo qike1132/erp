@@ -86,10 +86,26 @@ async def test_allocator_chunk_floor_is_one(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_batch_uses_single_allocator(monkeypatch):
-    """接线级断言：批量出库的 N 条只触发 1 次批量取号。
+    """接线级断言：`batch_create_stockouts` 必须给每条都传**同一个**共享发放器。
 
-    这是「不再逐条取号」的直接证据——变异掉 `number_allocator.next()` 后
-    `generate_number_batch` 一次都不会被调用（改回单号版），本断言立即变红。
+    H-04（2026-12-05 审计）：本用例原先**从未调用 `batch_create_stockouts`** ——
+    只手工 `await alloc.next()` 两次，于是：
+      · `assert len(single_calls) == 0` 恒真（`fake_single` 只在
+        `generate_stockout_number` 被调用时 append，而本函数根本不走那条路径）；
+      · `assert calls == [3]` 只证明「手工调 allocator 会取一段」。
+    变异锚点声明「改回单号版本断言立即变红」是**假的**：改坏
+    `_allocate_stockouts_fifo` 后本测试仍绿，因为 `next()` 本身没变。
+    **生产接线「批量出库真的只取 1 段号」此前零覆盖。**
+
+    现改为真接线：stub 掉 `_validate_stockout_batch` 与 `_process_single_stockout`
+    （避免真 DB 操作），调真实的 `batch_create_stockouts`，断言：
+      1. 每条都收到 `number_allocator`（不是 None）；
+      2. 收到的是**同一个**实例（共享发放器）；
+      3. 段大小 = 批大小（`chunk=max(len(validated), 1)`）；
+      4. 单号取号函数一次都没被调。
+
+    变异锚点：把 `batch_create_stockouts` 里 `_process_single_stockout` 的
+    `number_allocator=number_allocator` 去掉，本测试必须变红。
     """
     calls: list[int] = []
     _patch_batch(monkeypatch, calls)
@@ -103,10 +119,95 @@ async def test_batch_uses_single_allocator(monkeypatch):
     if hasattr(stock_service, 'generate_stockout_number'):
         monkeypatch.setattr(stock_service, 'generate_stockout_number', fake_single)
 
-    alloc = StockoutNumberAllocator(db=None, chunk=3)
-    await alloc.next()
-    await alloc.next()
+    # 3 条有效数据 → 段大小应为 3（chunk=max(len(validated),1)）
+    items = [{'product_id': 1}, {'product_id': 2}, {'product_id': 3}]
+    monkeypatch.setattr(
+        stock_out_service, '_validate_stockout_batch',
+        lambda data: ([(i, it) for i, it in enumerate(data)], {}),
+    )
 
-    assert len(single_calls) == 0, '批量路径不得再走单号取号'
+    received: list[object] = []
+
+    async def fake_process(db, item, operator_id=None, *, number_allocator=None):
+        received.append(number_allocator)
+        # 真路径里 allocator.next() 在此被调用；这里直接消费一个号
+        if number_allocator is not None:
+            await number_allocator.next()
+        return {'success': True, 'id': item['product_id'], '_created_stockouts': []}
+
+    monkeypatch.setattr(stock_out_service, '_process_single_stockout', fake_process)
+
+    await stock_out_service.batch_create_stockouts(None, items)
+
+    # 1+2：每条都拿到发放器，且是同一个实例
+    assert len(received) == 3, f'应处理 3 条，实际 {len(received)}'
+    assert all(r is not None for r in received), (
+        '批量路径必须给每条传 number_allocator；None 会退回逐条取号（B5 失效）'
+    )
+    assert received[0] is received[1] is received[2], (
+        '3 条必须共享**同一个**发放器实例（按段预取的前提）'
+    )
+
+    # 3：段大小 = 批大小
     assert calls == [3], f'应只请求一段（3 个），实际 {calls}'
+
+    # 4：单号取号一次都没走
+    assert len(single_calls) == 0, '批量路径不得再走单号取号'
+
     assert stock_out_service.StockoutNumberAllocator is StockoutNumberAllocator
+
+
+async def test_batch_falls_back_to_single_when_no_allocator(monkeypatch):
+    """护栏：单条数据走批量路径时仍建发放器（chunk=max(len(validated),1)）。
+
+    锁住「段大小按批大小取」这条设计——小批量不必一次预留 32 个（跳号代价随
+    日积月累可见）。若有人改成硬编码 32，本测试会红。
+    """
+    calls: list[int] = []
+    _patch_batch(monkeypatch, calls)
+
+    received: list[object] = []
+
+    async def fake_process(db, item, operator_id=None, *, number_allocator=None):
+        received.append(number_allocator)
+        if number_allocator is not None:
+            await number_allocator.next()
+        return {'success': True, 'id': item['product_id'], '_created_stockouts': []}
+
+    monkeypatch.setattr(stock_out_service, '_process_single_stockout', fake_process)
+    monkeypatch.setattr(
+        stock_out_service, '_validate_stockout_batch',
+        lambda data: ([(0, data[0])], {}),
+    )
+
+    await stock_out_service.batch_create_stockouts(None, [{'product_id': 1}])
+
+    assert len(received) == 1
+    assert received[0] is not None, '单条数据也必须建发放器（chunk=max(len(validated),1)）'
+    assert calls == [1], f'单条批量应只取 1 个号（不是硬编码 32），实际 {calls}'
+
+
+async def test_batch_skips_allocator_when_all_invalid(monkeypatch):
+    """护栏：全部校验失败时不建发放器（`if validated` 分支），不得凭空取号。"""
+    calls: list[int] = []
+    _patch_batch(monkeypatch, calls)
+
+    async def fake_process(db, item, operator_id=None, *, number_allocator=None):
+        raise AssertionError('全部校验失败时不应处理任何条目')
+
+    monkeypatch.setattr(stock_out_service, '_process_single_stockout', fake_process)
+    monkeypatch.setattr(
+        stock_out_service, '_validate_stockout_batch',
+        lambda data: ([], {0: '产品不存在', 1: '数量非法'}),
+    )
+
+    result = await stock_out_service.batch_create_stockouts(
+        None, [{'product_id': 1}, {'product_id': 2}],
+    )
+
+    assert calls == [], f'无有效项时不得取号，实际 {calls}'
+    assert result['success'] is False, '全部失败时 success 应为 False'
+    assert len(result['results']) == 2
+    assert all(r['success'] is False for r in result['results'])
+    assert result['results'][0]['error'] == '产品不存在'
+    assert result['results'][1]['error'] == '数量非法'

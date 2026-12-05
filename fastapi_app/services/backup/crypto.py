@@ -64,6 +64,20 @@ def resolve_encryption_decision(
             )
         return False, None
     if encrypt is False:
+        # M-09（2026-12-05 审计）：总开关已开启时，调用方显式传 encrypt=False
+        # 可强制明文 —— 使「置 true」失去保证力。持 `backup_create` 的非超管即可
+        # 在「已强制加密」的部署上产出明文全库包（业务数据，不含凭据：明文包已
+        # 排除 jwt 私钥与 .env，见 orchestration/core.py:110）。
+        #
+        # 为什么只记 warning 而非拒绝：总开关条款是**单向**的（关闭时忽略
+        # encrypt=true），从未承诺「开启时忽略 encrypt=false」；直接拒绝会改变
+        # 现有调用方的行为（`POST /backup/save?encrypt=false` 等）。这里让绕过
+        # **可见可审计**，是否收紧为拒绝由 owner 裁决。
+        logger.warning(
+            'BACKUP_ENCRYPTION_ENABLED=true 但调用方显式请求 encrypt=False，'
+            '本次产出明文备份（业务数据，不含凭据）。'
+            '若部署意图是强制加密，请审查该调用方。'
+        )
         return False, None
 
     effective = explicit_password or get_backup_encryption_password()

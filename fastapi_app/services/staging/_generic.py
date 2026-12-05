@@ -207,10 +207,16 @@ async def _generic_update_staging_entity(
     # 此前是 `entity.x = data['x']` 直赋：超长 → 落库时 500（而非 400），
     # `int(data['quantity'])` 会把 12.9 静默截成 12。校验失败抛 ValueError，
     # 端点的 db_transaction 统一转 400。
-    customer = optional_text(data, 'customer', max_length=100)
+    # M-23（2026-12-05 审计）：`customer` / `product_name` 是 nullable=False 列，
+    # 本就**不能**清空 —— 原来把「键存在但值为空」当「不修改」，用户删空后提交会
+    # 静默 200、字段还是旧值（以为改成功了）。改用 reject_blank：键缺省仍「不修改」，
+    # 键存在但为空则 400。
+    customer = optional_text(data, 'customer', max_length=100,
+                             reject_blank=True, field_label='客户')
     if customer is not None:
         entity.customer = customer
-    product_name = optional_text(data, 'product_name', max_length=200)
+    product_name = optional_text(data, 'product_name', max_length=200,
+                                reject_blank=True, field_label='产品名称')
     if product_name is not None:
         entity.product_name = product_name
         product = await _find_product_by_name_or_barcode(db, product_name)

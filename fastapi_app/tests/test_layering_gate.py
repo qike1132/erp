@@ -17,9 +17,27 @@ from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SCRIPT = _REPO_ROOT / "scripts" / "check_layering.py"
+_BASELINE = _REPO_ROOT / "scripts" / "gate_baseline.json"
 
-# 2026-12-03 实测：13 条存量（schemas→services 8、utils→models 1、api 跨域 4）。
-_EXPECTED_BASELINE = 13
+
+def _expected_baseline() -> int:
+    """从 `gate_baseline.json` 读 `layering` 计数（单一真相源）。
+
+    M-24（2026-12-05 审计）：原先硬编码 `_EXPECTED_BASELINE = 13`，与
+    `gate_baseline.json` 的 `layering: 13` 是**第二真相源** —— 任一侧修改需人肉
+    同步两处，漏一处就「测试红但门禁放水」或「门禁红但测试绿」。
+
+    现改为读基线：修掉一条违规后只需 `--update-baseline`（或手改 baseline），
+    测试自动跟随。
+    """
+    import json
+    data = json.loads(_BASELINE.read_text(encoding="utf-8"))
+    counts = data.get("counts") or {}
+    assert "layering" in counts, (
+        "scripts/gate_baseline.json 缺 counts.layering —— 门禁基线与本测试的"
+        "单一真相源契约被破坏"
+    )
+    return int(counts["layering"])
 
 
 def _load_module():
@@ -42,10 +60,11 @@ def test_real_violation_count_matches_baseline():
     edges, errors = _layering.collect_edges(_layering.APP_ROOT)
     assert errors == []
     violations = _layering.find_violations(edges)
-    assert len(violations) == _EXPECTED_BASELINE, (
-        f"分层违规数变化：{len(violations)}（期望 {_EXPECTED_BASELINE}）。"
-        "若确有修复，请同步更新 scripts/gate_baseline.json 的 layering 与本测试；"
-        "若是扫描器退化导致骤降，先修扫描器。"
+    expected = _expected_baseline()
+    assert len(violations) == expected, (
+        f"分层违规数变化：{len(violations)}（gate_baseline.json 的 layering={expected}）。"
+        "若确有修复，请跑 `python scripts/quality_gate.py --update-baseline` 收紧基线"
+        "（基线只允许下调）；若是扫描器退化导致骤降，先修扫描器。"
     )
 
 

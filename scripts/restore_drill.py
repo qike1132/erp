@@ -55,6 +55,30 @@ class MissingPassphraseError(RuntimeError):
     """加密备份缺少演练口令：显式失败，绝不静默按明文处理。"""
 
 
+def _assert_drill_db_only() -> None:
+    """M-12（2026-12-05 审计）：fail-closed 断言当前 DB_NAME 是演练库。
+
+    `restore_database_via_psql` 全程只读 `DB_NAME` 环境变量，而它以**超级用户**
+    执行 `DROP/CREATE DATABASE`。若 DB_NAME 被改成生产库名（或 `.env` 里的
+    `DB_NAME` 覆盖了模块级注入），超级用户 DROP 会打在生产库上。
+
+    本函数在任何恢复动作之前把这条不变量显式化 —— 与 `_prod_write_guard`
+    的 fail-closed 契约一致：宁可拒绝演练，不可误删生产库。
+    """
+    current = (os.environ.get('DB_NAME') or '').strip()
+    if current != DRILL_DB:
+        raise SystemExit(
+            f'[drill] 拒绝执行：DB_NAME={current!r} 不是演练库 {DRILL_DB!r}。\n'
+            '        restore_database_via_psql 以超级用户执行 DROP/CREATE DATABASE，\n'
+            '        指向生产库会造成不可恢复的数据丢失。'
+        )
+    # 双重保险：生产库名硬编码黑名单（即使 DRILL_DB 常量被误改也拦得住）
+    if 'drill' not in current.lower():
+        raise SystemExit(
+            f'[drill] 拒绝执行：DB_NAME={current!r} 不含 "drill"，不像是演练库。'
+        )
+
+
 def is_backup_candidate(name: str) -> bool:
     """判断文件名是否为可演练的全量备份产物。
 
@@ -183,6 +207,23 @@ async def main(argv: list[str] | None = None) -> int:
         if args.dry_run:
             print('[drill] --dry-run：不连库、不执行恢复')
             return 0
+        # M-12（2026-12-05 审计）：本脚本以**超级用户**执行 DROP/CREATE DATABASE
+        # （经 `restore_database_via_psql`），但此前**未接入** `_prod_write_guard`
+        # （62 个已接入脚本中不含它）。护栏原先只依赖模块级的
+        # `os.environ['DB_NAME'] = DRILL_DB` 单一注入 —— 若该注入被绕过
+        # （有人直接 import 本模块的函数、或 `restore_database_via_psql` 未来改为读
+        # `settings` 而非 env），超级用户 `DROP DATABASE` 会打在生产库上且
+        # **无 `--allow-prod-write` 二次确认**。
+        #
+        # 两道新增护栏（与 `_prod_write_guard` 的 fail-closed 契约一致）：
+        #  1) 断言当前 DB_NAME 确实是演练库、不是生产库名；
+        #  2) 走 `require_prod_write_consent` —— 未经显式授权直接拒绝。
+        _assert_drill_db_only()
+        from _prod_write_guard import require_prod_write_consent
+        require_prod_write_consent(
+            f'恢复演练：DROP/CREATE 演练库 {DRILL_DB}（经超级用户 psql）',
+            hint='演练只在演练库上做；若需临时放行请设 ERP_ALLOW_PROD_WRITE=1',
+        )
         # 延迟导入：见文件头 DB_NAME 护栏说明
         import fastapi_app.services.backup.dump as dump_mod
         from fastapi_app.core.database import require_async_session_local

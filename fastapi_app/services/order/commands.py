@@ -30,6 +30,7 @@ from fastapi_app.services.numbering import generate_order_number
 from fastapi_app.services.order._common import (
     PermissionDeniedError,
     _invalidate_order_domains,
+    _invalidate_po_sku_snapshot,
     _safe_invalidate_purchase_cache,
     schedule_post_commit_event,
 )
@@ -284,6 +285,11 @@ async def update_order_item(db: AsyncSession, item_id: int, quantity: int | None
         ))
     await db.flush()
 
+    # M-02（2026-12-05 审计）：明细数量变了，pending 采购单的逐 SKU 快照必须失效。
+    # 否则 order_qty 停在旧值 → bom_sync 按旧量重建明细，下次保存 BOM 会把旧数量
+    # 写回采购单。失效后 bom_sync 的三层回退链会落到第二层（从 OrderItem 现算）。
+    await _invalidate_po_sku_snapshot(db, order.id)
+
     # order.status 是 (抵扣量, 出货量, 数量) 派生值，数量变了必须重算
     order.status = await compute_order_status_from_db(db, order)
     try:
@@ -393,6 +399,11 @@ async def delete_order_item(db: AsyncSession, item_id: int, current_user: User) 
         logger.warning(
             "工厂通知派发失败 order_no=%s: %s", order.order_no, notify_err, exc_info=True,
         )
+    # M-02（2026-12-05 审计）：删了明细，pending 采购单的逐 SKU 快照必须失效。
+    # 否则 order_qty 停在旧值 → bom_sync 按旧量重建明细，**下次保存 BOM 会把已删
+    # SKU 的物料按旧数量重新写回采购单**；beile 展示旧量；Σ order_qty 与
+    # product_quantity 的恒等式被破坏。
+    await _invalidate_po_sku_snapshot(db, order.id)
     await cache_mgr.invalidate(
         InvalidationStrategy.DOMAIN,
         CacheDomain.ORDER_AND_INVENTORY | CacheDomain.REPORT,

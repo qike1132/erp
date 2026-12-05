@@ -65,10 +65,14 @@ _CHECKSUM_EXCLUDE_TABLES = {'alembic_version'}
 # 备份加密配置
 # P0-1(2026-08-23): FALLBACK_TO_GENERATED 默认改 false——随机密钥无人能找回,
 # 曾导致 /save 产出永久不可还原的 .zip。显式设 true 仅兼容旧部署,新代码禁止依赖。
-BACKUP_ENCRYPTION_ENABLED = os.environ.get('BACKUP_ENCRYPTION_ENABLED', 'false').lower() == 'true'
+# H-01(2026-12-05 审计): 必须 .strip()——启动校验 core/config.py:258 用
+# `.strip().lower()`,运行时若只 `.lower()`,则 `.env` 里的 `true `(尾部空格,
+# 手工编辑或 NSSM AppEnvironmentExtra 常见)会让「启动校验判 true 通过、运行时判
+# false」→ 所有备份静默落明文而运维以为已加密。口径必须与启动校验逐字一致。
+BACKUP_ENCRYPTION_ENABLED = os.environ.get('BACKUP_ENCRYPTION_ENABLED', 'false').strip().lower() == 'true'
 BACKUP_ENCRYPTION_PASSWORD = os.environ.get('BACKUP_ENCRYPTION_PASSWORD', '')
 BACKUP_ENCRYPTION_KEY = os.environ.get('BACKUP_ENCRYPTION_KEY', '')
-BACKUP_ENCRYPTION_FALLBACK_TO_GENERATED = os.environ.get('BACKUP_ENCRYPTION_FALLBACK_TO_GENERATED', 'false').lower() == 'true'
+BACKUP_ENCRYPTION_FALLBACK_TO_GENERATED = os.environ.get('BACKUP_ENCRYPTION_FALLBACK_TO_GENERATED', 'false').strip().lower() == 'true'
 
 # 加密落盘格式开关（ITER-1 T3）
 #   true （默认）→ 新写密文用 chunked-v1 分块 AEAD（可流式，内存与备份体积解耦）

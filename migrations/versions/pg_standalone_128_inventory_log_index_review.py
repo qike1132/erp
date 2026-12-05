@@ -47,6 +47,17 @@ down_revision = 'pg_standalone_127_review_20261204_missing_indexes'
 branch_labels = None
 depends_on = None
 
+#: M-07（2026-12-05 审计）：建之前先清掉**自己**的同名残留。
+#: `CREATE INDEX CONCURRENTLY` 中途失败会留 `indisvalid=false` 的同名索引，而语句带
+#: `IF NOT EXISTS` → 重跑 `upgrade head` 会按名静默跳过，复合索引**永久无效**
+#: （`get_inventory_balance` 每次出货必调，退回旧执行计划）。迁移 127 已有同款
+#: `DROP_INVALID_GIN_FIRST` 前置（:96-98），128 漏了。
+#: 首次执行时该索引不存在，这一条是 no-op —— 不改变「先建后删、无索引真空」的语义
+#: （删的是自己的同名残留，不是下面 DROP_STATEMENTS 里那两个待删单列索引）。
+DROP_INVALID_SELF_FIRST = [
+    'DROP INDEX CONCURRENTLY IF EXISTS idx_inventory_log_product_type',
+]
+
 #: 先建后删：新索引就绪后再移除被覆盖的单列索引，避免中间态无索引可用。
 CREATE_STATEMENTS = [
     'CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_inventory_log_product_type '
@@ -85,6 +96,8 @@ def _run_concurrently(statements) -> None:
 def upgrade() -> None:
     if base_schema_absent():
         return
+    # M-07：先清自己的同名无效残留，再建 —— 否则重跑会按名静默跳过、索引永久无效。
+    _run_concurrently(DROP_INVALID_SELF_FIRST)
     _run_concurrently(CREATE_STATEMENTS)
     _run_concurrently(DROP_STATEMENTS)
 

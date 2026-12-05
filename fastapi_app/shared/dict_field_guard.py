@@ -29,23 +29,39 @@ def optional_text(
     *,
     max_length: int = DEFAULT_MAX_TEXT,
     strip: bool = True,
+    reject_blank: bool = False,
+    field_label: str = '',
 ) -> str | None:
     """取一个可选文本字段。
 
     - 键不存在 → ``None``（调用方据此「不修改」）
-    - 显式 ``None`` / 空串 → ``None``（清空语义，交给业务决定要不要写 NULL）
+    - 显式 ``None`` / 空串 → ``None``；**``reject_blank=True`` 时改为 ``ValueError``**
     - 非 ``str`` → ``ValueError``（400，而不是落库时的 500）
     - 超长 → ``ValueError``（提前拦，不等 DB 报 22001）
+
+    M-23（2026-12-05 审计）：原 docstring 写「显式 None / 空串 → None（**清空语义，
+    交给业务决定要不要写 NULL**）」，但调用方（``staging/_generic.py:210-216``）把
+    ``None`` 一律当「**不修改**」—— 语义与实现不符，且 `customer` / `product_name`
+    是 ``nullable=False`` 列、本就**不能**清空。用户把客户名删空后提交：
+    旧行为写入 ``''``（DB 拒 NOT NULL → 500），新行为**静默不修改**（200，字段还是
+    旧值）—— 后者更隐蔽（用户以为改成功了）。
+
+    ``reject_blank=True`` 让「键存在但值为空」变成可行动的 400 报错，同时**保留**
+    「键缺省 = 不修改」的语义（更新时本就不必传所有字段）。
     """
     if key not in data:
         return None
     raw = data[key]
-    if raw is None:
+    if raw is None or (isinstance(raw, str) and not (raw.strip() if strip else raw)):
+        if reject_blank:
+            raise ValueError(f'{field_label or key}不能为空')
         return None
     if not isinstance(raw, str):
         raise ValueError(f'字段 {key} 必须是文本，收到 {type(raw).__name__}')
     value = raw.strip() if strip else raw
     if not value:
+        if reject_blank:
+            raise ValueError(f'{field_label or key}不能为空')
         return None
     if len(value) > max_length:
         raise ValueError(f'字段 {key} 超长（{len(value)} > {max_length}）')

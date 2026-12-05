@@ -35,7 +35,10 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 APP_ROOT = PROJECT_ROOT / "fastapi_app"
-SCAN_DIR = "fastapi_app"
+# M-18（2026-12-05 审计）：原 `SCAN_DIR = "fastapi_app"` 常量已删除 ——
+# 它让 `--json` 输出恒报 `scan_dir: "fastapi_app"`，与实际扫描根脱钩；
+# probe-dir 模式下扫的是临时目录却仍报 fastapi_app，门禁拿到「看起来正常」的
+# 错误输出。现改为从 `scan_root.name` 取，随实际扫描目标变化。
 
 # 目录名 → 层
 _LAYER_PREFIXES = (
@@ -205,30 +208,48 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--report", action="store_true", help="只报告，退出码恒 0")
     parser.add_argument("--self-test", action="store_true", help="合成正例/反例自检")
     parser.add_argument("--root", default=None, help="扫描根目录（默认 fastapi_app；门禁自检用）")
+    # M-18（2026-12-05 审计）：接受可选**位置参数**作为扫描根。
+    # `quality_gate.Gate.argv()` 在 `accepts_paths=True` 时把 probe 目录当位置参数
+    # 追加（quality_gate.py:130），而本脚本原先只认 `--root` → 位置参数被 argparse
+    # 忽略 → 扫的是真实 `fastapi_app`、输出 `scan_dir: "fastapi_app"`，且 `total`
+    # 字段名与 `count_key="total"` 恰好对得上，不会暴露；实测直接报
+    # `ERROR 子脚本 --json 输出里没有可用的 int 字段 'total'`。
+    # 结果：`accepts_paths=True` 是一个**声明了但不可用**的能力；CI 的 `--self-test`
+    # 走另一条专用分支（直调 `--root`），所以 CI 绿掩盖了这个洞。
+    parser.add_argument("path", nargs="?", default=None,
+                        help="扫描根目录（位置参数形式，等价 --root；quality_gate 的 probe-dir 用）")
     args = parser.parse_args(argv)
 
     if args.self_test:
         return _self_test()
 
-    scan_root = Path(args.root).resolve() if args.root else APP_ROOT
+    # `--root` 优先，其次位置参数（两者都未给时用默认 APP_ROOT）
+    root_arg = args.root if args.root is not None else args.path
+    scan_root = Path(root_arg).resolve() if root_arg else APP_ROOT
     if not scan_root.is_dir():
         print(f"[layering] 扫描目录不存在：{scan_root}", file=sys.stderr)
         return 2
 
     edges, errors = collect_edges(scan_root, root=scan_root.parent)
-    root_pkg = scan_root.name if args.root else "fastapi_app"
+    # M-18：`root_pkg` 与 `scan_dir` 都必须跟随实际扫描根，不能看 `args.root`
+    # （位置参数形式不经过它）或模块级常量 `SCAN_DIR`（恒为 "fastapi_app"）。
+    # 原实现这两处都写死，导致 probe-dir 模式下扫的是真实 fastapi_app 却仍报
+    # `scan_dir: "fastapi_app"`，`total` 字段名又恰好对得上 → 门禁拿到「看起来正常」
+    # 的输出，实际是错的扫描目标。
+    root_pkg = scan_root.name
+    scan_dir_label = scan_root.name
     violations = find_violations(edges, root_pkg=root_pkg)
 
     if args.json:
         print(json.dumps({
             "violations": violations,
             "total": len(violations),
-            "scan_dir": SCAN_DIR,
+            "scan_dir": scan_dir_label,
             "edges": len(edges),
             "errors": errors,
         }, ensure_ascii=False))
     else:
-        print(f"扫描 {SCAN_DIR}：{len(edges)} 条模块边，{len(violations)} 条分层违规")
+        print(f"扫描 {scan_dir_label}：{len(edges)} 条模块边，{len(violations)} 条分层违规")
         for v in violations:
             print(f"  {v['file']}:{v['line']}  {v['src']} → {v['dst']}  [{v['reason']}]")
         for err in errors:

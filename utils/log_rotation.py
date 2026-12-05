@@ -347,15 +347,40 @@ class LogPruneReport:
         return head
 
 
+#: M-16（2026-12-05 审计）：永不清理的日志文件名前缀。
+#:
+#: `iter_log_files` 的候选 glob 是 `*.log*`，会连 NSSM 自己轮转出的历史服务日志
+#: （`erp-prod-<ts>.log` / `erp-arq-<ts>.log` / `erp-web-<ts>.log`）与
+#: `nginx-access-ssl.log` 一起收进来；`keep_days=7` 一到就被 `prune_log_files` 删掉。
+#:
+#: 实测影响：`logs/erp-arq-20261201T051958.979.log`（11MB，含 2026-12-01
+#: DR 演练失败与 venv 批量删包事故的完整记录）会在 2026-12-08 被自动删除 ——
+#: **事故取证窗口只有 7 天**。回滚取证、事故复盘、审计留证都依赖这些文件。
+#:
+#: 为什么用「保护前缀」而不是收窄 `iter_log_files` 的 glob：注释明写「轮转与保留
+#: **共用**这一条候选规则，否则会出现『巡检看得见、清理够不着』的盲区」，而
+#: `measure_log_tree` 的 `log_bytes` 统计口径也依赖同一个 glob。改 glob 会让
+#: 「面板显示的体积」与「实际可清理的体积」分叉。保护前缀只拦删除、不动统计。
+LOG_PROTECT_PREFIXES: tuple[str, ...] = (
+    'erp-prod-', 'erp-arq-', 'erp-web-',      # NSSM 轮转出的历史服务日志
+    'nginx-access', 'nginx-error',             # nginx 访问/错误日志
+)
+
+
 def prune_log_files(log_dir, *, keep_days=DEFAULT_LOG_POLICY.keep_days,
                     max_total_bytes=DEFAULT_LOG_POLICY.max_total_bytes,
-                    min_age_seconds=LOG_MIN_AGE_SECONDS, now=None, remove=os.remove) -> LogPruneReport:
+                    min_age_seconds=LOG_MIN_AGE_SECONDS, now=None, remove=os.remove,
+                    protect_prefixes=LOG_PROTECT_PREFIXES) -> LogPruneReport:
     """按「最后写入时间」+「目录总体积上限」清理日志文件。
 
     两道闸门，先按时间再按体积：时间闸门表达「留多久」，体积闸门兜住「写得太快」
     （例如崩溃循环每秒刷栈，14 天的量也足以撑爆磁盘）。两轮都按最旧的先删，
     且**都**跳过 ``min_age_seconds`` 内有写入的文件（正在写的那一个；Windows 上它们
     也删不掉，这里是干脆不尝试，免得「刚起来的生产日志被自己的清理任务删掉」）。
+
+    ``protect_prefixes``：文件名前缀命中即**永不清理**（M-16）—— NSSM 轮转产物与
+    nginx 日志是事故取证的唯一载体，7 天窗口不够。命中保护的文件仍计入体积统计
+    （面板口径不变），只是不删。
 
     ``remove`` 可注入（测试用）：删除失败（被占用/权限不足）只记为 skipped
     并让本轮继续 —— 一个删不掉的日志绝不能让整轮清理失败。
@@ -367,12 +392,16 @@ def prune_log_files(log_dir, *, keep_days=DEFAULT_LOG_POLICY.keep_days,
     now = time.time() if now is None else now
     cutoff = now - keep_days * 86400
     fresh_cutoff = now - min_age_seconds
+
+    def _protected(p: Path) -> bool:
+        return any(p.name.startswith(pre) for pre in protect_prefixes)
+
     candidates = iter_log_files(log_dir)
     survivors: list[Path] = []
     for path in candidates:
         mtime = safe_mtime(path)
-        if mtime >= cutoff or mtime >= fresh_cutoff:
-            survivors.append(path)                  # 保留期内 / 正在写（体积闸门同样不动它）
+        if mtime >= cutoff or mtime >= fresh_cutoff or _protected(path):
+            survivors.append(path)                  # 保留期内 / 正在写 / 受保护（体积闸门同样不动它）
             continue
         _try_remove(path, report, remove)
     total = sum(path.stat().st_size for path in survivors if path.is_file())
@@ -380,6 +409,15 @@ def prune_log_files(log_dir, *, keep_days=DEFAULT_LOG_POLICY.keep_days,
         oldest = survivors[0]
         if safe_mtime(oldest) >= fresh_cutoff:
             break                                   # 剩下的全是正在写的 → 体积上限这一轮只能放弃
+        if _protected(oldest):
+            # M-16：受保护文件不能删，但也不该让它卡住体积闸门 —— 跳过它继续看下一个。
+            # （否则一个 11MB 的 NSSM 历史日志会让整轮体积清理失效。）
+            survivors.pop(0)
+            total -= oldest.stat().st_size if oldest.is_file() else 0
+            survivors.append(oldest)                # 挪到队尾，避免下一轮又从它开始
+            if all(_protected(s) for s in survivors):
+                break                               # 全是受保护的 → 体积上限这一轮只能放弃
+            continue
         survivors.pop(0)                            # 先摘出去再删：删失败也不重复尝试
         total -= oldest.stat().st_size if oldest.is_file() else 0
         _try_remove(oldest, report, remove)
