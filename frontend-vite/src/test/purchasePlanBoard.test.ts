@@ -270,7 +270,7 @@ describe('左列下部：客户 chips + SKU 月度统计（原「月度汇总」
     // （th 上的 click 键盘不可达）。点的是按钮，aria-sort 仍留在 th 上。
     const sortBtn = w.findAll('.th-sortable .th-sort-btn')[0]
     expect(sortBtn, '表头排序入口必须是 button').toBeTruthy()
-    await sortBtn.trigger('click')
+    await sortBtn!.trigger('click')
     expect(w.emitted('toggle-sku-sort')).toEqual([['plan']])
     await w.findAll('.sp-sku-table tbody tr')[0]?.trigger('click')
     expect(w.emitted('open-sku-detail')).toHaveLength(1)

@@ -54,10 +54,14 @@ _NAME = '维护成品库存备注'
 # finished_stock_view（8）之后，避免与既有导航项抢位。
 # 用绑定参数而不是字符串拼接：既避免 bandit B608，也就不必新增压制注释
 # （仓库对压制注释有预算门禁，见 scripts/check_*_budget.py 的 DEFAULT_BUDGET）。
+# 注意：同一个绑定参数不能既作 INSERT 的取值、又作 WHERE 的比较值。
+# PostgreSQL 会先按 SELECT 列推断 `$1` 的类型，再按 `code = $1` 推断一次，
+# 两次推断不一致时报 `AmbiguousParameter: inconsistent types deduced for parameter`
+# （CI 的 alembic 校验就是这么红的）。故两个位置用**两个**参数名。
 _INSERT_SQL = sa.text(
     "INSERT INTO permission (code, name, parent_id, section, section_name, sort_order, is_nav) "
-    "SELECT :code, :name, NULL, 'core', '核心业务', 9, False "
-    "WHERE NOT EXISTS (SELECT 1 FROM permission WHERE code = :code)"
+    "SELECT :code_ins, :name, NULL, 'core', '核心业务', 9, False "
+    "WHERE NOT EXISTS (SELECT 1 FROM permission WHERE code = :code_where)"
 )
 _DELETE_GRANTS_SQL = sa.text(
     "DELETE FROM user_permission WHERE permission_id IN "
@@ -67,7 +71,9 @@ _DELETE_PERMISSION_SQL = sa.text("DELETE FROM permission WHERE code = :code")
 
 
 def upgrade() -> None:
-    op.get_bind().execute(_INSERT_SQL, {'code': _CODE, 'name': _NAME})
+    op.get_bind().execute(
+        _INSERT_SQL, {'code_ins': _CODE, 'code_where': _CODE, 'name': _NAME},
+    )
 
 
 def downgrade() -> None:

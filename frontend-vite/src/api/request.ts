@@ -1,5 +1,6 @@
 import axios from 'axios'
 import type {
+  AxiosAdapter,
   AxiosError,
   AxiosInstance,
   AxiosRequestConfig,
@@ -71,6 +72,8 @@ export interface HttpClient {
   put<T = unknown>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T>
   patch<T = unknown>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T>
   delete<T = unknown>(url: string, config?: AxiosRequestConfig): Promise<T>
+  /** 实例默认配置（测试用 adapter 注入；生产代码不直接改它）。 */
+  defaults: AxiosRequestConfig & { adapter?: AxiosAdapter }
 }
 
 const service: HttpClient = axiosInstance as unknown as HttpClient

@@ -53,8 +53,9 @@ describe('SkuSummaryTable 排序与行点击（F3）', () => {
     const btns = w.findAll('.th-sort-btn')
     expect(btns.length).toBeGreaterThan(0)
     // 原生 button 的 Enter 激活由浏览器/测试环境派发 click，这里断言「是 button 而非 th@click」
-    expect(btns[0].element.tagName).toBe('BUTTON')
-    await btns[0].trigger('click')
+    const first = btns[0]!
+    expect(first.element.tagName).toBe('BUTTON')
+    await first.trigger('click')
     expect(w.emitted('toggle-sort')?.[0]).toBeTruthy()
   })
 
@@ -69,6 +70,7 @@ describe('SkuSummaryTable 排序与行点击（F3）', () => {
       produced_qty: 4,
       remain_qty: 6,
       _pct: 40,
+      _odd: false,
     }
     const w = mount(SkuSummaryTable, {
       ...mountOpts(),
@@ -125,12 +127,14 @@ describe('BomCopyDialog 可选中项（F3）', () => {
     })
     const items = w.findAll('.copy-bom-product-item')
     expect(items.length).toBe(2)
-    expect(items[0].attributes('role')).toBe('button')
-    expect(items[0].attributes('tabindex')).toBe('0')
-    expect(items[0].attributes('aria-pressed')).toBe('true')
-    expect(items[1].attributes('aria-pressed')).toBe('false')
+    const it0 = items[0]!
+    const it1 = items[1]!
+    expect(it0.attributes('role')).toBe('button')
+    expect(it0.attributes('tabindex')).toBe('0')
+    expect(it0.attributes('aria-pressed')).toBe('true')
+    expect(it1.attributes('aria-pressed')).toBe('false')
 
-    await items[1].trigger('keydown', { key: 'Enter' })
+    await it1.trigger('keydown', { key: 'Enter' })
     const emitted = w.emitted('select-product')?.[0]?.[0] as { id: number } | undefined
     expect(emitted?.id).toBe(8)
   })
@@ -139,7 +143,11 @@ describe('BomCopyDialog 可选中项（F3）', () => {
 describe('OutsourceOrderTab 查看工序（F3）', () => {
   it('查看工序是可聚焦的 button', async () => {
     const OutsourceOrderTab = (await import('@/views/outsource/components/OutsourceOrderTab.vue')).default
-    const w = mount(OutsourceOrderTab, { ...mountOpts(), props: { orders: [] } })
+    // 该组件的 props 是筛选条件（不是 orders）：空列表由内部查询结果决定
+    const w = mount(OutsourceOrderTab, {
+      ...mountOpts(),
+      props: { productFilter: '', customerFilter: '' },
+    })
     // 空列表时不应有入口；能渲染出表格时入口必须是 button（结构性断言）
     const badges = w.findAll('.oso-proc-badge')
     for (const b of badges) expect(b.element.tagName).toBe('BUTTON')
