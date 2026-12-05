@@ -355,7 +355,8 @@ class TestProductListCacheInvalidation:
         count_result = MagicMock()
         count_result.one.return_value = (0, 0, 0)
         delete_result = MagicMock()
-        mock_db.execute = AsyncMock(side_effect=[count_result, delete_result])
+        # D5：删除前多一次「产量记录产品名/条码快照」的 UPDATE
+        mock_db.execute = AsyncMock(side_effect=[count_result, MagicMock(), delete_result])
         mock_db.delete = AsyncMock()
         mock_db.flush = AsyncMock()
 

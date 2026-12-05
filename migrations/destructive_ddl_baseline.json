@@ -662,6 +662,13 @@
       "drop_table:approval_log",
       "drop_table:approval_request"
     ],
+    "migrations/versions/pg_standalone_129_dpr_product_fk.py": [
+      "execute:ALTER TABLE daily_production_record DROP CONSTRAINT IF EXISTS {CONSTRAINT_NAME}"
+    ],
+    "migrations/versions/pg_standalone_130_fk_ondelete_explicit.py": [
+      "execute:ALTER TABLE {_q(table)} DROP CONSTRAINT {_q(current)}",
+      "execute:ALTER TABLE {_q(table)} DROP CONSTRAINT {_q(old_name)}"
+    ],
     "migrations/versions/rebuild_po_dedup_index.py": [
       "execute:DROP INDEX IF EXISTS uq_po_pending_dedup"
     ],

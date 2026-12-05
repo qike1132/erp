@@ -481,7 +481,8 @@ class TestWriteInvalidationEndToEnd:
         mock_db.get = AsyncMock(return_value=product)
         count_result = MagicMock()
         count_result.one.return_value = (0, 0, 0)
-        mock_db.execute = AsyncMock(side_effect=[count_result, MagicMock()])
+        # D5：删除前多一次「产量记录产品名/条码快照」的 UPDATE
+        mock_db.execute = AsyncMock(side_effect=[count_result, MagicMock(), MagicMock()])
 
         async with db_transaction(mock_db):
             await product_service.delete_product(mock_db, 1)

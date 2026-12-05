@@ -156,7 +156,10 @@ class TestProductService:
         mock_count_result = MagicMock()
         mock_count_result.one.return_value = (0, 0, 0)
         mock_delete_result = MagicMock()
-        mock_db.execute = AsyncMock(side_effect=[mock_count_result, mock_delete_result])
+        # D5：删除前多一次「产量记录产品名/条码快照」的 UPDATE
+        mock_db.execute = AsyncMock(
+            side_effect=[mock_count_result, MagicMock(), mock_delete_result],
+        )
         mock_db.delete = AsyncMock()
         mock_db.commit = AsyncMock()
         await product_service.delete_product(mock_db, 1)
@@ -262,7 +265,10 @@ class TestProductEndpoints:
         mock_count_result = MagicMock()
         mock_count_result.one.return_value = (0, 0, 0)
         mock_delete_result = MagicMock()
-        mock_db.execute = AsyncMock(side_effect=[mock_count_result, mock_delete_result])
+        # D5：删除前多一次「产量记录产品名/条码快照」的 UPDATE
+        mock_db.execute = AsyncMock(
+            side_effect=[mock_count_result, MagicMock(), mock_delete_result],
+        )
         mock_db.delete = AsyncMock()
         mock_db.commit = AsyncMock()
         response = await client.delete("/api/v1/products/delete/1")

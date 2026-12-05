@@ -478,6 +478,10 @@ def test_prod_write_guard_ratchet_covers_all_db_scripts():
         # 它**必须**在源码里写出 SyncSessionLocal / get_sync_engine 这些禁用名
         # （那是规则定义本身），因此必然命中上面的关键词启发式 → 登记为只读。
         'scripts/check_test_db_isolation.py',
+        # 2026-12-04 审核 D8：迁移链 / ORM / 生产库结构漂移检查。
+        # 全程只读（仅 information_schema.columns 与 pg_indexes 的 SELECT，
+        # 无 DDL/DML），--orm-only 模式甚至不连库；见其模块 docstring「安全」一节。
+        'scripts/check_schema_drift.py',
     }
     offenders = []
     for py in sorted(scripts_dir.rglob('*.py')):

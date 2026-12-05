@@ -341,6 +341,17 @@ async def test_batch_stockout_unique_conflict_raises_conflict_error(db, product,
         'fastapi_app.services.stock_service.generate_stockout_number',
         AsyncMock(return_value='SO-BATCH-RACE-001'),
     )
+    # B5（2026-12-04 审核）：批量出库改为「一次预取号段」，
+    # 走 stock_service.generate_number_batch（内部开独立短事务取号）。
+    # 本用例用 loop 级测试引擎，真实取号会另建 engine/session 并跨 loop
+    # （CI 报 "attached to a different loop"）。号码来源不是本用例的被测点
+    # （测的是唯一冲突→409），故委派到上面已 patch 的单号函数。
+    import fastapi_app.services.stock_service as _stock_service
+
+    async def _delegate_batch(prefix, model, field, dbsession, *, count):
+        return [f'SO-BATCH-RACE-{i + 1:03d}' for i in range(count)]
+
+    monkeypatch.setattr(_stock_service, 'generate_number_batch', _delegate_batch)
     row = {
         'product_id': product.id, 'customer': CUSTOMER, 'quantity': 10,
         'stockout_date': '', 'note': '', 'batch_no': '', 'id': 'row-1',
