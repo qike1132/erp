@@ -1,23 +1,39 @@
 /**
  * 后端错误响应体的统一类型与提取（2026-12-03 第二轮治理 C6）。
  *
- * 后端存在两种错误体，必须同时兼容：
+ * ## 现状（2026-12-05 审计核实，勿再按旧描述理解）
  *
- * 1. 统一结构（`AppError` / `http_error` / `make_error_response`，见
- *    `fastapi_app/core/exceptions.py:82-102`）：
- *    ```json
- *    { "success": false,
- *      "error": { "code": "...", "message": "...", "request_id": "...",
- *                 "timestamp": "...", "extra": { ... } } }
- *    ```
- * 2. 扁平结构（422 校验失败 / 通用 500 handler，见 `fastapi_app/main.py:488-510`）：
- *    ```json
- *    { "success": false, "detail": "...", "status_code": 422,
- *      "code": "VALIDATION_ERROR", "request_id": "...", "timestamp": "..." }
- *    ```
+ * 后端**当前只发扁平结构**：
+ * ```json
+ * { "success": false, "detail": "...", "code": "...", "status_code": 422,
+ *   "request_id": "...", "timestamp": "..." }
+ * ```
+ * 依据：`main.py:413-431` 的 `AppError` handler 返回 `content={"success": False,
+ * "detail": exc.message, ...}`（`detail` 是**字符串**）；权限 403（`deps.py:401`/`431`）
+ * 是 `raise HTTPException(403, detail='权限不足')`，同样扁平。
  *
- * 展示层此前只读 `data.detail`，遇到第 1 种会退化成默认文案。本模块提供唯一的
+ * 统一结构 `{ "error": { "message": ... } }`（`AppError` / `http_error` /
+ * `make_error_response`，见 `fastapi_app/core/exceptions.py:82-102`）**生产调用点为 0**
+ * —— `grep -rn "make_error_response\|http_error("` 全仓命中 5 处，全部在
+ * `exceptions.py` 内部（定义 + docstring 示例），`http_error` / `app_error_to_http`
+ * 的生产调用点同样是 0。
+ *
+ * ## 所以 unified 分支是什么
+ *
+ * 是**为 `http_error` 预留的前向兼容**，不是当前生效的契约。
+ * `extractErrorBody` 保留双形状兼容是有意的：后端哪天真的启用 `http_error`
+ * （它现成可用），前端无需改动即可正确显示。
+ *
+ * ⚠️ **但不要据此以为「后端契约已统一」**：本文件 docstring 与
+ * `src/test/errorBody.test.ts` 的头部注释曾把 unified 结构写成既成事实
+ * （M-15，2026-12-05 审计）—— 测试自造 unified body 所以永远绿，而全仓 14 处
+ * 仍手写 `as { response?: { data?: { detail?: string } } }` 的调用点会在后端
+ * 真的切过去时**静默退化**（共享层 `types/errors.ts:55` 的 `getErrorMessage`
+ * 被移动端 2 个页面使用，最先受影响）。测试给的是虚假的安全感。
+ *
+ * 展示层此前只读 `data.detail`，遇到 unified 会退化成默认文案。本模块提供唯一的
  * 提取入口；新增错误处理一律走 `extractErrorBody`，不要再手写 `as { detail?: string }`。
+ * （该规矩当前只落实了 1 处（403 拦截器），其余 14 处待迁移 —— 见 M-15 后续项。）
  */
 
 export interface UnifiedErrorDetail {

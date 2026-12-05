@@ -42,6 +42,41 @@ def _db_with_no_rows() -> AsyncMock:
     return db
 
 
+def _rows_result(rows: list) -> MagicMock:
+    """`db.execute(...)` 的返回值：`.all()` 给指定行。"""
+    result = MagicMock()
+    result.all.return_value = rows
+    return result
+
+
+def _db_with_candidate_pos_and_sources(*, po_ids: set[int], sources: list[tuple]) -> AsyncMock:
+    """按 `_revoke_by_source` 的**查询顺序**编排 `db.execute` 返回值。
+
+    M-03 改动后该函数的查询序列是：
+      1. sku_rows（三列：po_id / source_record_type / source_order_id）—— 一次取全
+      2. `targets`（`select(PurchaseOrder)...`）→ 空（让函数在取锁后早退）
+
+    **刻意压成一次查询**：`test_purchase_auto_generate.py:40` 写明「按调用顺序编排的
+    `db.execute` 序列：多一次查询会把整段编排错位」，实测加两轮查询让 4 条用例炸在
+    `StopAsyncIteration`。
+
+    行用索引取值（`row[i]`）而非元组解包 —— 与实现一致，避免 mock 对所有查询返回
+    同一形状时炸在解包上。
+    """
+    sku_rows = [
+        (pid, rtype, rid)
+        for pid in sorted(po_ids)
+        for rtype, rid in sources
+    ]
+    db = AsyncMock()
+    db.execute = AsyncMock(side_effect=[
+        _rows_result(sku_rows),        # 1 sku_rows
+        _empty_execute_result(),       # 2 targets
+        _empty_execute_result(),       # 兜底
+    ])
+    return db
+
+
 def _lock_recorder(events: list) -> AsyncMock:
     async def _lock(_db, composite_ids):
         events.append(('lock', list(composite_ids)))
@@ -130,7 +165,12 @@ async def test_product_revoke_with_bom_left_takes_no_lock() -> None:
     ids=['order', 'stockin'],
 )
 async def test_revoke_by_source_takes_typed_lock(func, expected_lock: str) -> None:
-    """撤销必须按 typed id 取锁，与生成侧锁键逐字一致（裸 id 对不上就白锁）。"""
+    """撤销必须按 typed id 取锁，与生成侧锁键逐字一致（裸 id 对不上就白锁）。
+
+    M-03（2026-12-05 审计）后锁集从「单个被删来源」扩大到「候选 PO 的全部来源 +
+    被删来源」。本用例的 db 查不到任何 po_sku 行，故锁集只剩被删来源本身 ——
+    断言从「等于单个锁」改为「包含该 typed 锁」，语义不变（typed id 必须在锁集里）。
+    """
     events: list[tuple] = []
     db = _db_with_no_rows()  # 快照里查不到行 → po_ids 为空，取锁后提前返回
 
@@ -138,4 +178,58 @@ async def test_revoke_by_source_takes_typed_lock(func, expected_lock: str) -> No
         result = await func(db, 123)
 
     assert result == {'revoked': 0, 'orders_reset': 0}
-    assert events == [('lock', [expected_lock])]
+    # M-03 后是两步取锁：(1) 先锁被删来源（保「先锁后读」），(2) 补锁其余来源。
+    # 本用例 sku_rows 为空 → po_ids 空 → 第 (2) 步不发生，只应有 1 次取锁。
+    assert len(events) == 1, f'sku_rows 空时应只取一次锁（被删来源），实际 {events}'
+    locked_ids = events[0][1]
+    assert expected_lock in locked_ids, (
+        f'typed 锁键 {expected_lock!r} 必须在锁集里（裸 id 对不上就白锁）；'
+        f'实际锁集 {locked_ids}'
+    )
+
+
+@pytest.mark.parametrize(
+    ('func', 'expected_lock'),
+    [
+        (revoke_pending_purchase_orders_for_order, 'order:123'),
+        (revoke_pending_purchase_orders_for_stockin, 'stockin:123'),
+    ],
+    ids=['order', 'stockin'],
+)
+async def test_revoke_by_source_locks_all_sources_of_candidate_pos(func, expected_lock: str) -> None:
+    """M-03：候选 PO 的**全部**来源都必须在锁集里，不能只锁被删的那一个。
+
+    回归场景：订单 100/101 合并成一张 pending PO，删订单 100 时若只锁 100，
+    101 仍可被并发生成侧插入 → `_revoke_targets` 按删除前的 order_ids 快照重算，
+    并发插入的新来源落在已删 PO 的 sku 快照上变成孤儿。
+    """
+    events: list[tuple] = []
+    # 同一张 PO 的全部来源；必须含**被删来源本身**（typed 与被测函数一致），
+    # 否则 po_ids 匹配不上 → 不触发第 2 步补锁（本用例就测不到 M-03 了）。
+    deleted_type = expected_lock.split(':', 1)[0]
+    db = _db_with_candidate_pos_and_sources(
+        po_ids={900},
+        sources=[(deleted_type, 123), ('order', 101), ('stockin', 555)],
+    )
+
+    with patch(f'{IDEMPOTENCY_MOD}.acquire_source_locks', new=_lock_recorder(events)):
+        await func(db, 123)
+
+    # 两步取锁：第 1 次锁被删来源，第 2 次补锁候选 PO 的全部来源
+    assert len(events) == 2, f'应取两次锁（被删来源 + 候选 PO 全部来源），实际 {events}'
+    first_ids = set(events[0][1])
+    second_ids = set(events[1][1])
+    assert expected_lock in first_ids, (
+        f'第 1 步必须先锁被删来源 {expected_lock!r}（保住「先锁后读」）；实际 {sorted(first_ids)}'
+    )
+    assert 'order:101' in second_ids, (
+        f'第 2 步必须补锁同 PO 的其余来源（否则并发生成侧仍可插入）；实际 {sorted(second_ids)}'
+    )
+    assert 'stockin:555' in second_ids, (
+        f'跨类型的来源也必须补锁（order.id 与 stockin.id 会撞号，必须带 typed 前缀）；'
+        f'实际 {sorted(second_ids)}'
+    )
+    # 第 2 步必须按 sorted 传入（与生成侧同序，避免 AB-BA）
+    assert events[1][1] == sorted(events[1][1]), (
+        f'第 2 步锁集必须按 sorted() 传入，实际 {events[1][1]}'
+    )

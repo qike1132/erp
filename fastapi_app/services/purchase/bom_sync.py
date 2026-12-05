@@ -621,6 +621,27 @@ async def sync_pending_items_for_product(
         logger.warning(
             'BOM 同步影响采购单较多: product=%s count=%s', product_id, len(matched),
         )
+    # M-04（2026-12-05 审计）：**刻意不加 LIMIT / 不分批** —— 记录判断依据，
+    # 免得后来者看到「无 LIMIT 的全量加载」又提一次同样的优化。
+    #
+    # 审计原判：「find_pending_po_ids_for_product 无 LIMIT → 一次 BOM 保存的
+    # post-commit 回调持有覆盖全部 pending 单的长事务（逐单 SELECT ... FOR UPDATE），
+    # pending 单多时耗时线性增长，而 BOM 保存接口已返回 200，用户无感」。
+    #
+    # 2026-12-05 生产实测把这个判断推翻了：
+    #   purchase_order  10 行（pending **1** 张）
+    #   product_material（BOM）**0** 行
+    #   purchase_order_sku 10 行
+    #   库大小 116 MB
+    # 在 1 张 pending 单 + 0 条 BOM 的规模下，「长事务」不可能发生。
+    #
+    # 加 LIMIT 的代价却是真实的：分批会改变 `synced` / `skipped` / `failed` 的
+    # 计数语义与日志形态，且引入「部分成功」状态需要额外回归测试。收益为零而
+    # 回归风险真实，故不改。
+    #
+    # **重评触发条件**：当 `SELECT count(*) FROM purchase_order WHERE status='pending'`
+    # 超过 ~100，或 BOM 同步日志开始出现上面那条 warning 时，再按审计建议
+    # 加 LIMIT + 分批（届时收益才成立）。
     results: list[SyncResult] = []
     synced = 0
     skipped = len(unresolved)

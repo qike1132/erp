@@ -341,7 +341,8 @@ async def test_revoke_for_stockin_deletes_pos_and_resets_source_orders():
 
     db = _attach_savepoint(AsyncMock())
     db.execute = AsyncMock(side_effect=[
-        _FakeResult(rows=[(601,)]),                  # sku：引用该备货的 pending 采购单 id
+        # M-03：sku 查询三列（po_id + 全部来源）
+        _FakeResult(rows=[(601, 'stockin', 777), (601, 'order', 68939)]),
         _FakeResult(scalars_list=[po]),              # pending 采购单
         _FakeResult(rows=[(601, 68939)]),            # 这些单的来源订单
         _FakeResult(scalars_list=[order_obj]),       # 来源订单对象
@@ -373,7 +374,9 @@ async def test_revoke_for_order_deletes_pos_and_resets_other_orders():
 
     db = _attach_savepoint(AsyncMock())
     db.execute = AsyncMock(side_effect=[
-        _FakeResult(rows=[(701,)]),                    # sku：引用该订单的 pending 采购单 id
+        # M-03（2026-12-05）：sku 查询从单列改三列 —— 一次取回 po_id 与全部来源，
+        # 锁范围才能覆盖同单其余来源。查询数不变（仍 1 次），后续编排不受影响。
+        _FakeResult(rows=[(701, 'order', 68939), (701, 'order', 68940)]),  # sku：po_id + 全部来源
         _FakeResult(scalars_list=[po]),                # pending 采购单
         _FakeResult(rows=[(701, 68940)]),              # 同单其余来源订单
         _FakeResult(scalars_list=[other_order]),       # 其余来源订单对象

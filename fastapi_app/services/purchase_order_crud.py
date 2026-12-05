@@ -795,6 +795,33 @@ def _items_version_lock_stmt(po_ids: list[int]):
     )
 
 
+def _effective_edit_item_ids(data) -> list[int]:
+    """返回「真正会写」的条目涉及的明细 id 列表（**单一真相源**）。
+
+    M-05（2026-12-05 审计）：`_validate_factory_edit_targets`（版本/锁范围）与
+    `_apply_item_edit_entries`（实际写入）**各写一份跳过判据**：
+
+        if not entry.get('item_ids'): continue
+        if entry.get('quantity') is None and entry.get('loss_rate') is None: continue
+
+    两处当前逐字相同，但这是「同一判据两份实现」的漂移源 —— 将来任一侧改判据
+    （比如加上 `unit_price` 字段）而另一侧不改，**版本校验范围就会与实际写入范围
+    分叉**，重演 `save_factory_summary_edits` docstring 里记载的历史缺陷
+    （「状态校验范围严格等于写入范围」被破坏）。
+
+    本函数是那份判据的唯一实现，两处共用。纯函数：不碰 db、不改入参。
+    """
+    out: list[int] = []
+    for entry in data:
+        ids = entry.get('item_ids') or []
+        if not ids:
+            continue
+        if entry.get('quantity') is None and entry.get('loss_rate') is None:
+            continue
+        out.extend(ids)
+    return out
+
+
 async def _validate_factory_edit_targets(
     db: AsyncSession, data: list, order_ids: list[int] | None,
     items_versions: dict[int, int] | None, spare_rate: float | None = None,
@@ -825,13 +852,8 @@ async def _validate_factory_edit_targets(
     主循环一致（无 item_ids、或 quantity/loss_rate 均为 None 的条目不会写任何单，
     也不参与校验）。
     """
-    edited_item_ids: set[int] = set()
-    for entry in data:
-        if not entry.get('item_ids'):
-            continue
-        if entry.get('quantity') is None and entry.get('loss_rate') is None:
-            continue
-        edited_item_ids.update(entry['item_ids'])
+    # M-05：判据收敛到 _effective_edit_item_ids（与 _apply_item_edit_entries 同源）
+    edited_item_ids: set[int] = set(_effective_edit_item_ids(data))
     edited_po_ids: set[int] = set()
     if edited_item_ids:
         rows = await db.execute(
@@ -939,11 +961,8 @@ async def _apply_item_edit_entries(
 
     # B13（2026-12-04 审核）：**一次** IN 查询预取全部条目（原先每个 entry 各发一条，
     # 保存 50 组编辑 = 50 次往返）。真正的批处理，而不是「循环里的批处理」。
-    all_item_ids: list[int] = []
-    for entry in data:
-        ids = entry.get('item_ids') or []
-        if ids and (entry.get('quantity') is not None or entry.get('loss_rate') is not None):
-            all_item_ids.extend(ids)
+    # M-05：判据收敛到 _effective_edit_item_ids（与 _validate_factory_edit_targets 同源）
+    all_item_ids: list[int] = _effective_edit_item_ids(data)
     fetched_map: dict[int, PurchaseOrderItem] = {}
     if all_item_ids:
         fetched_result = await db.execute(

@@ -540,9 +540,26 @@ async def get_deduction_logs(db: AsyncSession, customer: str = '', product: str 
     product = product.strip()[:100]
 
     where_clauses = ["so.stockin_id IS NOT NULL",
-                     # IS NOT TRUE 而非 `= false OR IS NULL`：与 partial 索引谓词同形，
-                     # PG 不做谓词蕴含推断，旧写法语义等价但吃不到索引
-                     "o.is_deleted IS NOT TRUE",
+                     # M-13（2026-12-05 审计）：放行 order_id 为 NULL 的行，与导出侧
+                     # `_get_deduction_logs`（`or_(StockOut.order_id.is_(None),
+                     # Order.is_deleted.isnot(True))`）逐字对齐。
+                     #
+                     # 原实现无条件 `"o.is_deleted IS NOT TRUE"` —— LEFT JOIN order 后
+                     # 不匹配即整行被排除，于是「order_id 为 NULL 的抵扣行」屏幕丢弃、
+                     # 导出保留，**两侧对不上账**（与历史上「导出侧漏了屏幕侧口径」同类事故）。
+                     #
+                     # 为什么放行 NULL 而非收紧导出侧：同文件出货侧（:483）用的正是
+                     # `(so.order_id IS NULL OR o2.is_deleted IS NOT TRUE)` 的放行写法，
+                     # 本文件内部已经自相矛盾；统一到放行侧即消除矛盾。
+                     #
+                     # 当前不可达：6 个 `StockOut(` 构造点全部填 `order_id`
+                     # （batch_import_core:1065 / batch_import_service:280 /
+                     #  order_deduction_service:126 / stock_out_service:139 /
+                     #  order/deduction:139 / staging/stockout:174），无一写 NULL；
+                     # 且 `stock_out.order_id` 的 FK 是 `ondelete='CASCADE'`
+                     # （物理删订单连带删行而非置 NULL）。改的是「未来写路径破坏该
+                     # 不变式时，屏幕与导出不再对不上账」。
+                     "(so.order_id IS NULL OR o.is_deleted IS NOT TRUE)",
                      # 与导出 _get_deduction_logs（第八轮审计口径）对齐：净量>0，
                      # 全退抵扣（quantity==returned_quantity）不以 0 数量计入 total_count
                      "(so.quantity - so.returned_quantity) > 0"]

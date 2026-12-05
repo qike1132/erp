@@ -200,7 +200,21 @@ async def product_search(
 @router.get("/product-available-stock", response_model=ProductAvailableStockResponse)
 async def product_available_stock(
     product_id: int = Query(..., description="产品ID"),
-    user: User = Depends(require_permission("product_view")),
+    # M-06（2026-12-05 审计）：`product_view` 权限行**全仓不存在**
+    # （seed_nav.py / init_permissions.py / migrations 三处 grep 均 0 命中），
+    # 它只能由 `product_manage` 经 `user.has_permission` 的 `xxx_manage→xxx_view`
+    # 继承规则派生 —— 任何**未持 `product_manage`** 的登录用户（哪怕持
+    # `order_manage` / `stockout_manage` / `stockin_manage`）调本端点一律 403。
+    #
+    # 同文件 `/product-search`（:163-166）已因同一根因改成 `require_any_permission`
+    # 并留下注释「该码不在权限表里」，**本端点被漏改**。
+    #
+    # 为什么不删端点：`fastapi_app/tests/test_auxiliary.py:48,59` 有两条用例引用它，
+    # 删除需同步改测试与 `MIN_WRITE_ROUTES_WITH_CODES` 下限；且它与 `/product-search`
+    # 同属「产品相关页面的共用读接口」，保留并对齐口径更符合本文件既有设计。
+    user: User = Depends(require_any_permission(
+        "product_view", "order_manage", "stockout_manage", "stockin_manage",
+        "production_plan_view")),
     db: AsyncSession = Depends(get_async_read_db),
 ):
     """获取产品可用库存"""
