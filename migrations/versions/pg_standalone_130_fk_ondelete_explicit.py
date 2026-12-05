@@ -73,6 +73,16 @@ _FIND_CONSTRAINT = sa.text(
 )
 
 
+def _q(identifier: str) -> str:
+    """按 PostgreSQL 规则加双引号。
+
+    `user` 是保留字，裸写 `REFERENCES user (id)` 直接语法错误
+    （CI 的 alembic 校验就是这么红的）。这里所有标识符统一加引号 ——
+    本迁移涉及的名字都是小写、无特殊字符，加引号不改变语义。
+    """
+    return f'"{identifier}"'
+
+
 def _existing_fk_name(bind, table: str, column: str) -> str | None:
     rows = bind.execute(_FIND_CONSTRAINT, {'table': table, 'column': column}).all()
     return rows[0][0] if rows else None
@@ -86,11 +96,11 @@ def upgrade() -> None:
     for table, column, ref_table, ref_column, ondelete, new_name in TARGETS:
         old_name = _existing_fk_name(bind, table, column)
         if old_name:
-            op.execute(f'ALTER TABLE {table} DROP CONSTRAINT {old_name}')
+            op.execute(f'ALTER TABLE {_q(table)} DROP CONSTRAINT {_q(old_name)}')
         op.execute(
-            f'ALTER TABLE {table} '
-            f'ADD CONSTRAINT {new_name} FOREIGN KEY ({column}) '
-            f'REFERENCES {ref_table} ({ref_column}) ON DELETE {ondelete} NOT VALID'
+            f'ALTER TABLE {_q(table)} '
+            f'ADD CONSTRAINT {_q(new_name)} FOREIGN KEY ({_q(column)}) '
+            f'REFERENCES {_q(ref_table)} ({_q(ref_column)}) ON DELETE {ondelete} NOT VALID'
         )
         logger.info('[D7] %s.%s → ON DELETE %s（NOT VALID，未扫描存量）', table, column, ondelete)
 
@@ -104,10 +114,10 @@ def downgrade() -> None:
     for table, column, ref_table, ref_column, _ondelete, new_name in TARGETS:
         current = _existing_fk_name(bind, table, column)
         if current:
-            op.execute(f'ALTER TABLE {table} DROP CONSTRAINT {current}')
+            op.execute(f'ALTER TABLE {_q(table)} DROP CONSTRAINT {_q(current)}')
         # 恢复为不声明 ondelete 的等价形态（NO ACTION）
         op.execute(
-            f'ALTER TABLE {table} '
-            f'ADD CONSTRAINT {new_name} FOREIGN KEY ({column}) '
-            f'REFERENCES {ref_table} ({ref_column}) NOT VALID'
+            f'ALTER TABLE {_q(table)} '
+            f'ADD CONSTRAINT {_q(new_name)} FOREIGN KEY ({_q(column)}) '
+            f'REFERENCES {_q(ref_table)} ({_q(ref_column)}) NOT VALID'
         )
