@@ -31,6 +31,7 @@ from fastapi_app.shared.stock_concurrency import (
 )
 from fastapi_app.shared_models import (
     Customer,
+    DailyProductionRecord,
     InventoryLog,
     Order,
     OrderItem,
@@ -586,6 +587,18 @@ async def delete_product(db: AsyncSession, product_id: int) -> None:
         .values(
             product_name=func.coalesce(InventoryLog.product_name, product.name),
             product_barcode=func.coalesce(InventoryLog.product_barcode, product.barcode),
+        )
+    )
+    # D5（2026-12-04 审核）+ 对抗性评审 [Medium]：daily_production_record.product_id
+    # 现在有 ON DELETE SET NULL。若不做快照，删产品会把产量记录的**产品归属永久抹掉**
+    # （改造前至少留下悬空 id，可人工追回）。这里按上面 inventory_log 的同一修法，
+    # 先把产品名/条码兜进记录行（coalesce 保证不覆盖已有值），再让 FK 置空 id。
+    await db.execute(
+        update(DailyProductionRecord)
+        .where(DailyProductionRecord.product_id == product_id)
+        .values(
+            product_name=func.coalesce(DailyProductionRecord.product_name, product.name),
+            barcode=func.coalesce(DailyProductionRecord.barcode, product.barcode),
         )
     )
 

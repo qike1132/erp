@@ -1,4 +1,18 @@
 import { get, post, put, del, upload, download } from './request'
+
+/**
+ * 删除备份文件的响应。
+ *
+ * `records_cleaned === false` 表示「文件已删、DB 记录未清理」——
+ * 后端为保证删除动作本身可重入而在这种情况下仍返回 success=true（B4），
+ * 所以调用方必须看这个字段，不能只看 `success`。
+ */
+export interface BackupDeleteResponse {
+  success: boolean
+  deleted?: string
+  records_cleaned?: boolean
+  warning?: string
+}
 import type { ApiResponse } from '@/types'
 import type { BackupRestorePlanItem as GenBackupRestorePlanItem } from '@/types/api'
 
@@ -102,7 +116,10 @@ export const backupApi = {
   saveToServer: (remark: string) => post<BackupSaveResult>(`/backup/save?remark=${encodeURIComponent(remark)}`),
   listServerBackups: () => get<{ success: boolean; backups: { filename: string; size: number; created_at: string }[]; total: number }>('/backup/list'),
   downloadByName: (filename: string) => download(`/backup/download/${encodeURIComponent(filename)}`, filename),
-  deleteServerBackup: (filename: string) => del(`/backup/delete-by-name/${encodeURIComponent(filename)}`),
+  // B4：后端在「文件已删、记录未清理」时仍 success=true，差异在 records_cleaned/warning 上，
+  // 调用方必须能读到这两个字段（原先无返回类型 = unknown，前端只能忽略）。
+  deleteServerBackup: (filename: string) =>
+    del<BackupDeleteResponse>(`/backup/delete-by-name/${encodeURIComponent(filename)}`),
   asyncImport: (formData: FormData, opts?: RestoreOptions & { confirm?: boolean }) => {
     // 不再硬编码 confirm=true：调用方必须先完成确认流再显式传 confirm（2026-10-30 审计 A-H4）
     const q = new URLSearchParams()

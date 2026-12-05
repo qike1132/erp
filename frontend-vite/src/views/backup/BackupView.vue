@@ -379,8 +379,15 @@ async function onRecordDelete(filename: string) {
   const ok = await confirmDialog.confirm(`确定删除备份文件「${filename}」？`, '该操作不可恢复。')
   if (!ok) return
   try {
-    await backupApi.deleteServerBackup(filename)
-    toast.success('备份文件已删除')
+    const res = await backupApi.deleteServerBackup(filename)
+    // B4（2026-12-04 审核）+ 对抗性评审 [Medium]：后端在「文件已删、DB 记录未清理」时
+    // 仍返回 success=true，只额外给 records_cleaned=false + warning。此处若不消费，
+    // 运维看到绿色成功提示、列表里却残留幽灵记录 —— 正是 B4 想消除的现场。
+    if (res && res.records_cleaned === false) {
+      toast.warning(res.warning || '备份文件已删除，但备份记录未清理，请稍后在记录列表手动处理')
+    } else {
+      toast.success('备份文件已删除')
+    }
     void loadRecords()
     void loadStatus()
   } catch (e) {

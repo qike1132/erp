@@ -34,6 +34,24 @@
 三条全部 `CREATE INDEX CONCURRENTLY IF NOT EXISTS`（事务外执行，不锁表；
 已存在则 no-op）。空库重放时由 base_schema_absent() 短路。
 
+D3 的脏数据前置（2026-12-05 对抗性评审 [High]）
+------------------------------------------------
+`source_order_ids` 是 Text，历史值可能是空串 / 逗号串 / `'abc'`
+（`tests/services/test_qa_beile_adversarial.py` 正是拿这些当真实数据形态来防的）。
+表达式索引要对**每一行**求 `::jsonb`，一行非法就让整条 `CREATE INDEX
+CONCURRENTLY` 失败；更糟的是失败会留下 `indisvalid=false` 的**无效索引**，
+而语句带 `IF NOT EXISTS` —— 修好数据后重跑会命中同名无效索引并静默跳过，
+D3 永久不生效，同时写路径还要维护这份无效索引。
+
+因此升级分三步：
+1. `DROP INDEX CONCURRENTLY IF EXISTS`：清掉上次失败留下的无效索引（幂等）；
+2. 把**非法取值**归一成 NULL（只影响脏行，幂等）；`NULL::jsonb` 是合法值，
+   索引不会因它失败，查询侧 `@>` 也不会命中 NULL 行（与「没有来源订单」语义一致）；
+3. 再建索引。
+
+步骤 2 是本次唯一的数据写入，范围严格限定在 `!~ '^\\s*\\['` 的脏行，且打印行数，
+便于发布时核对影响面。
+
 Review 注意
 ----
 ORM 侧同步在 `__table_args__` 声明了 `idx_stockreturn_status_date` 与
@@ -75,6 +93,21 @@ DROP_STATEMENTS = [
     'DROP INDEX CONCURRENTLY IF EXISTS idx_purchase_order_source_ids_gin',
 ]
 
+#: D3 前置：上次失败遗留的无效索引必须先清掉，否则 IF NOT EXISTS 会静默跳过重建。
+DROP_INVALID_GIN_FIRST = [
+    'DROP INDEX CONCURRENTLY IF EXISTS idx_purchase_order_source_ids_gin',
+]
+
+#: D3 前置：非法 JSON 一律归一成 NULL（只碰脏行；NULL::jsonb 合法，索引不会失败）。
+_NORMALIZE_INVALID_SOURCE_IDS = text(
+    "UPDATE purchase_order SET source_order_ids = NULL "
+    "WHERE source_order_ids IS NOT NULL AND source_order_ids !~ '^\\s*\\['"
+)
+_COUNT_INVALID_SOURCE_IDS = text(
+    "SELECT count(*) FROM purchase_order "
+    "WHERE source_order_ids IS NOT NULL AND source_order_ids !~ '^\\s*\\['"
+)
+
 
 def _run_concurrently(statements) -> None:
     """CONCURRENTLY 语句必须在事务外执行（offline 模式直接输出 SQL）。"""
@@ -91,6 +124,18 @@ def upgrade() -> None:
     # 空库守卫：基础 schema 尚未建出（pg_standalone_001 之前）时整条增量迁移空转
     if base_schema_absent():
         return
+
+    # D3 前置（评审 [High]）：清掉可能的无效索引 → 归一脏行 → 再建，
+    # 否则 IF NOT EXISTS 会让「上次失败留下的 indisvalid=false」永久生效。
+    _run_concurrently(DROP_INVALID_GIN_FIRST)
+
+    if not context.is_offline_mode():
+        bind = op.get_bind()
+        dirty = int(bind.execute(_COUNT_INVALID_SOURCE_IDS).scalar() or 0)
+        if dirty:
+            bind.execute(_NORMALIZE_INVALID_SOURCE_IDS)
+            print(f'[D3] 归一 purchase_order.source_order_ids 非法 JSON：{dirty} 行置 NULL')
+
     _run_concurrently(CREATE_STATEMENTS)
 
 

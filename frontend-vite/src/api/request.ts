@@ -306,9 +306,13 @@ export function get<T>(
   // 不属于任何路由。这类请求不注册到 _pendingControllers，因此不会在导航时被取消；
   // **仍保留 GET 去重**——这正是逐端点绕开 service.get() 会丢掉的东西。
   const controller = routeCancel ? createTrackedController() : new AbortController()
+  // 评审 [Medium]：监听器必须在请求结束时摘掉。`{ once: true }` 只在 **abort 发生**
+  // 时移除；请求正常结束后监听器和它闭包（持有 controller 与 axios 请求对象）
+  // 会一直挂在调用方的长生命周期 signal 上（轮询/预取场景跑几天就是上千个）。
+  const onCallerAbort = () => controller.abort()
   if (options?.signal) {
     if (options.signal.aborted) controller.abort()
-    else options.signal.addEventListener('abort', () => controller.abort(), { once: true })
+    else options.signal.addEventListener('abort', onCallerAbort, { once: true })
   }
   const raw = service.get<T>(url, { params, signal: controller.signal })
   const p = _silenceCanceled(raw)
@@ -321,6 +325,9 @@ export function get<T>(
     // 之后第三个请求就不再命中去重、发出重复 GET。只在表里还是自己时才删。
     if (_inflightGet.get(key) === p) _inflightGet.delete(key)
     if (routeCancel) _pendingControllers.delete(controller)
+    // 评审 [Medium]：请求结束（成功/失败/取消）都摘掉调用方 signal 上的监听，
+    // 避免长生命周期 signal（轮询/预取）累积闭包。
+    options?.signal?.removeEventListener('abort', onCallerAbort)
   }).catch(() => { /* 错误已由调用方处理 */ })
   return p
 }
