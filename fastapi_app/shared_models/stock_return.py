@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Integer, String, Text, cast, func, text
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Integer, String, Text, cast, desc, func, text
 from sqlalchemy.orm import Mapped, backref, mapped_column, relationship
 
 from fastapi_app.shared.numbering_format import NUMBERING_FORMAT_REGEX
@@ -57,6 +57,12 @@ class StockReturn(Base):
         Index('idx_stockreturn_order', 'order_id'),
         Index('idx_stockreturn_product_date', 'product_id', 'return_date'),
         Index('idx_stockreturn_customer_date', 'customer', 'return_date'),
+        # 2026-12-04 代码审核 D2：列表默认查询是
+        # `WHERE status='active' ORDER BY return_date DESC, id DESC`
+        # （services/stock_inventory_service.py:295/326）。上面两个复合索引的
+        # 前导列是 product_id / customer，服务不了该过滤+排序；status 此前无索引
+        # → 全表扫 + 排序。本索引与查询谓词/排序完全对齐。
+        Index('idx_stockreturn_status_date', 'status', desc('return_date'), 'id'),
     )
 
     def __repr__(self):

@@ -27,8 +27,10 @@ class OrderItem(Base):
     order_id: Mapped[int] = mapped_column(
         Integer, ForeignKey('order.id', ondelete='CASCADE'), nullable=False, comment='主订单ID'
     )
+    # D7（2026-12-04 审核）：显式 RESTRICT，与 stock_out.product_id /
+    # stock_return.product_id 同口径 —— 产品被业务单据引用时不允许硬删。
     product_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey('product.id'), nullable=False, comment='产品ID'
+        Integer, ForeignKey('product.id', ondelete='RESTRICT'), nullable=False, comment='产品ID'
     )
     product_name: Mapped[str | None] = mapped_column(String(200), nullable=True, comment='冗余产品名称，便于历史查询')
     product_barcode: Mapped[str | None] = mapped_column(String(100), nullable=True, comment='冗余产品条码')

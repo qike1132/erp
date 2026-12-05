@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from sqlalchemy import Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, desc
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from fastapi_app.core.business_time import business_today, fmt_business
-from fastapi_app.core.float_utils import float_compare, round_qty
+from fastapi_app.core.float_utils import round_qty
 from fastapi_app.shared_models import Base
 
 if TYPE_CHECKING:
@@ -49,19 +50,20 @@ class MaterialRegistration(Base):
     )
 
     def _calc_items_stats(self):
-        """计算物料项汇总统计（内部方法，供 computed_status/progress/to_dict 复用）"""
+        """计算物料项汇总统计（内部方法，供 computed_status/progress/to_dict 复用）
+
+        2026-12-04 审核 D4：聚合改用 Decimal。列类型是 Numeric(12,2)，SQLAlchemy
+        返回 Decimal；此前 `sum(float(...))` 先降到二进制浮点再相加，1.1+2.2 这类
+        组合会带表示噪声（注释里提到的 99.999999997 就是这么来的），只能靠
+        float_compare 事后打补丁。Decimal 直接精确相加，比较也不再需要容差。
+        float 只出现在出口（progress 百分比 / to_dict 的展示字段）。
+        """
         items_list = list(self.items) if self.items else []
-        total_ordered = sum(float(item.ordered_quantity or 0) for item in items_list)
-        total_received = sum(float(item.received_quantity or 0) for item in items_list)
-        # ordered/received 为 Numeric(12,2)，经 float 聚合后带表示噪声，
-        # 用 float_compare 按 2 位精度比较，避免 99.999999997 >= 100.0 误判未收齐
+        total_ordered = sum((item.ordered_quantity or Decimal(0)) for item in items_list)
+        total_received = sum((item.received_quantity or Decimal(0)) for item in items_list)
         all_complete = all(
-            float_compare(
-                float(item.received_quantity or 0),
-                float(item.ordered_quantity or 0),
-                precision_digits=2,
-            ) >= 0
-            for item in items_list if float(item.ordered_quantity or 0) > 0
+            (item.received_quantity or Decimal(0)) >= (item.ordered_quantity or Decimal(0))
+            for item in items_list if (item.ordered_quantity or Decimal(0)) > 0
         )
         return items_list, total_ordered, total_received, all_complete
 
@@ -79,13 +81,15 @@ class MaterialRegistration(Base):
 
     @property
     def progress(self) -> float:
-        """完成进度百分比，未全部完成时上限99.9%"""
+        """完成进度百分比，未全部完成时上限99.9%（Decimal 运算，出口转 float）"""
         _items_list, total_ordered, total_received, all_complete = self._calc_items_stats()
         if not total_ordered:
             return 0.0
         if all_complete:
             return 100.0
-        return min(round_qty(total_received / total_ordered * 100, precision_digits=1), 99.9)
+        # Decimal → float 只在此处（展示层）；百分比按 1 位小数四舍五入
+        pct = total_received / total_ordered * Decimal(100)
+        return min(round_qty(float(pct), precision_digits=1), 99.9)
 
     def update_status(self):
         """根据明细更新状态"""
@@ -112,9 +116,12 @@ class MaterialRegistration(Base):
             'po_status': self.purchase_order.status if self.purchase_order else None,
             'po_create_time': fmt_business(self.purchase_order.create_time, '%Y-%m-%d %H:%M') if self.purchase_order and self.purchase_order.create_time else '',
             'item_count': len(items_list),
-            'total_ordered': total_ordered,
-            'total_received': total_received,
-            'total_remaining': total_ordered - total_received,
+            # 展示层出口：Decimal 必须转 float，否则 msgspec/json 无法编码
+            # （Decimal 不是 JSON 原生类型）。精度损失只发生在这一步，
+            # 上游的累加/比较已全部在 Decimal 上完成（审核 D4）。
+            'total_ordered': float(total_ordered),
+            'total_received': float(total_received),
+            'total_remaining': float(total_ordered - total_received),
         }
 
 
@@ -129,8 +136,11 @@ class MaterialRegistrationItem(Base):
     material_name: Mapped[str] = mapped_column(String(100), nullable=False)
     specification: Mapped[str | None] = mapped_column(String(100))
     unit: Mapped[str | None] = mapped_column(String(20))
-    ordered_quantity: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
-    received_quantity: Mapped[float] = mapped_column(Numeric(12, 2), default=0)
+    # 注解必须是 Decimal：列类型 Numeric(12,2) 由 SQLAlchemy 返回 Decimal，
+    # 写成 float 会让调用方以为可以安全做 float 运算（2026-12-04 审核 D4：
+    # 下游 material_registration.py:54-55 就因此写了 sum(float(...)) 聚合）。
+    ordered_quantity: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=0)
+    received_quantity: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=0)
     material_category: Mapped[str | None] = mapped_column(String(20))
     supplier_name: Mapped[str | None] = mapped_column(String(100), comment='供应商名称(明细级)')
     remark: Mapped[str | None] = mapped_column(Text)

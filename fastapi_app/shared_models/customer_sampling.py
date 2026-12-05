@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from sqlalchemy import (
@@ -313,7 +314,7 @@ class CustomerSamplingPart(Base):
     supplier_name: Mapped[str | None] = mapped_column(String(200), comment='供应商名称(冗余)')
     contact_person: Mapped[str | None] = mapped_column(String(100), comment='联系人')
     contact_phone: Mapped[str | None] = mapped_column(String(50), comment='联系电话')
-    unit_price: Mapped[float | None] = mapped_column(Numeric(12, 2), comment='单价')
+    unit_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), comment='单价')
     delivery_days: Mapped[int | None] = mapped_column(Integer, comment='交期(天)')
     remark: Mapped[str | None] = mapped_column(Text, comment='备注')
     created_at: Mapped[datetime] = mapped_column(

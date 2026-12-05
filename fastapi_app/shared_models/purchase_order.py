@@ -54,12 +54,18 @@ class PurchaseOrder(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     order_no: Mapped[str] = mapped_column(String(30), nullable=False, unique=True, comment='订单编号')
-    supplier_id: Mapped[int | None] = mapped_column(Integer, ForeignKey('supplier.id'), comment='供应商ID')
+    # D7（2026-12-04 审核）：显式 RESTRICT —— 与原默认 NO ACTION 行为等价，
+    # 但把「供应商被删时拒绝，而不是静默置空/级联」写成可读契约。
+    supplier_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey('supplier.id', ondelete='RESTRICT'), comment='供应商ID',
+    )
     supplier_name: Mapped[str | None] = mapped_column(String(100), comment='供应商名称(冗余)')
     supplier_contact_person: Mapped[str | None] = mapped_column(String(50), comment='供应商联系人(冗余)')
     supplier_phone: Mapped[str | None] = mapped_column(String(20), comment='供应商电话(冗余)')
     supplier_address: Mapped[str | None] = mapped_column(String(200), comment='供应商地址(冗余)')
-    customer_id: Mapped[int | None] = mapped_column(Integer, ForeignKey('customer.id'), comment='客户ID')
+    customer_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey('customer.id', ondelete='RESTRICT'), comment='客户ID',
+    )
     customer_name: Mapped[str | None] = mapped_column(String(100), comment='客户名称(冗余)')
     customer_code: Mapped[str | None] = mapped_column(String(50), comment='客户编码')
     order_date: Mapped[date | None] = mapped_column(Date, comment='下单日期')
@@ -71,11 +77,14 @@ class PurchaseOrder(Base):
     source_order_id: Mapped[int | None] = mapped_column(Integer, comment='关联的原始订单ID(单)')
     source_order_ids: Mapped[str | None] = mapped_column(Text, comment='关联的原始订单IDs(JSON数组)')
     product_name: Mapped[str | None] = mapped_column(String(200), comment='产品名称')
-    product_quantity: Mapped[float | None] = mapped_column(Numeric(12, 2), comment='订单数量')
-    spare_quantity: Mapped[float | None] = mapped_column(
+    # 注解一律用 Decimal：Numeric 列由 SQLAlchemy 返回 Decimal，写成 float 会让
+    # 调用方误以为可安全做 float 运算（2026-12-04 审核 D4；下游确实写了
+    # sum(float(it.quantity)) 再 Decimal(str(round_qty())) 回写）。
+    product_quantity: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), comment='订单数量')
+    spare_quantity: Mapped[Decimal | None] = mapped_column(
         Numeric(12, 2), comment='备品数量=ceil(订单数量×损耗率‰)，随下单/保存写入',
     )
-    spare_rate: Mapped[float | None] = mapped_column(
+    spare_rate: Mapped[Decimal | None] = mapped_column(
         Numeric(8, 2), comment='损耗率快照(千分之几)，用于追溯备品按多少损耗率算出',
     )
     items_version: Mapped[int] = mapped_column(
@@ -85,7 +94,9 @@ class PurchaseOrder(Base):
     total_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), default=0, comment='订单总金额')
     create_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), comment='创建时间')
     update_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC), comment='更新时间')
-    created_by: Mapped[int | None] = mapped_column(Integer, ForeignKey('user.id'), comment='创建人')
+    created_by: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey('user.id', ondelete='RESTRICT'), comment='创建人',
+    )
     completed_at: Mapped[datetime | None] = mapped_column(DateTime, comment='完成时间')
     completed_by: Mapped[str | None] = mapped_column(String(50), comment='完成人')
 
@@ -117,6 +128,17 @@ class PurchaseOrder(Base):
         Index('idx_purchase_order_date', 'order_date'),
         Index('idx_purchase_order_created_by', 'created_by'),
         Index('idx_purchase_order_source_order_id', 'source_order_id'),
+        # 2026-12-04 代码审核 D3：代码持续做 JSONB 包含查询（cast(... AS JSONB).op('@>')）：
+        # services/purchase_order_generate.py:787、purchase_order_idempotency.py:126、
+        # purchase_order_crud.py:1186、purchase/_unprocessed.py:71。
+        # 该表达式索引由 pg_standalone_017 建立，又被 pg_standalone_054（索引对齐）
+        # 误删 → 之后每次生成/去重采购单都全表扫。在此显式声明，防止再次被删；
+        # 对应迁移 pg_standalone_127_review_20261204_missing_indexes。
+        Index(
+            'idx_purchase_order_source_ids_gin',
+            text('(source_order_ids::jsonb)'),
+            postgresql_using='gin',
+        ),
         Index('idx_purchase_order_supplier_status', 'supplier_id', 'status'),
         Index('idx_po_status_date_covering', 'status', desc('create_time'), 'id',
               postgresql_include=['order_no', 'supplier_name', 'customer_name']),
@@ -210,7 +232,7 @@ class PurchaseOrderItem(Base):
     specification: Mapped[str | None] = mapped_column(String(100), comment='规格型号')
     unit: Mapped[str | None] = mapped_column(String(20), comment='计量单位')
     quantity: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, default=0, comment='采购数量')
-    unit_usage: Mapped[float | None] = mapped_column(Numeric(10, 4), default=0, comment='单SKU标准用量')
+    unit_usage: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), default=0, comment='单SKU标准用量')
     unit_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), default=0, comment='单价')
     total_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), default=0, comment='总价')
     loss_rate: Mapped[Decimal | None] = mapped_column(Numeric(8, 2), comment='材料损耗率快照(千分之几)，逐布料行配置')
@@ -292,11 +314,11 @@ class PurchaseOrderSku(Base):
     )
     product_name: Mapped[str | None] = mapped_column(String(200), comment='该 SKU 产品名（单 SKU，不拼接）')
     product_barcode: Mapped[str | None] = mapped_column(String(50), comment='该 SKU 条码')
-    order_qty: Mapped[float | None] = mapped_column(Numeric(12, 2), comment='该 SKU 在来源记录中的订单数量')
-    spare_qty: Mapped[float | None] = mapped_column(
+    order_qty: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), comment='该 SKU 在来源记录中的订单数量')
+    spare_qty: Mapped[Decimal | None] = mapped_column(
         Numeric(12, 2), comment='该 SKU 备品数量=ceil(order_qty×损耗率‰)',
     )
-    spare_rate: Mapped[float | None] = mapped_column(Numeric(8, 2), comment='损耗率快照(千分之几)')
+    spare_rate: Mapped[Decimal | None] = mapped_column(Numeric(8, 2), comment='损耗率快照(千分之几)')
     source_order_id: Mapped[int | None] = mapped_column(Integer, comment='来源客户订单/备货 id')
     source_record_type: Mapped[str | None] = mapped_column(
         String(10), comment="来源记录类型: 'order' / 'stockin'",

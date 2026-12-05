@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
@@ -133,7 +134,8 @@ class ProductFabric(Base):
     part_name: Mapped[str | None] = mapped_column(String(100), comment='产品部位')
     fabric_name: Mapped[str] = mapped_column(String(100), nullable=False, comment='布料名称')
     specification: Mapped[str | None] = mapped_column(String(100), comment='规格型号')
-    quantity: Mapped[float] = mapped_column(Numeric(10, 4), nullable=False, comment='布料码数/数量(单SKU标准用量)')
+    # 注解必须是 Decimal：Numeric(10,4) 列由 SQLAlchemy 返回 Decimal（2026-12-04 审核 D4）
+    quantity: Mapped[Decimal] = mapped_column(Numeric(10, 4), nullable=False, comment='布料码数/数量(单SKU标准用量)')
     supplier_id: Mapped[int | None] = mapped_column(Integer, ForeignKey('supplier.id'), comment='默认供应商ID')
     supplier_name: Mapped[str | None] = mapped_column(String(100), comment='供应商名称(冗余)')
     unit: Mapped[str | None] = mapped_column(String(20), default='码', comment='单位')
@@ -185,7 +187,7 @@ class ProductMaterial(Base):
     role_id: Mapped[int | None] = mapped_column(Integer, ForeignKey('product_role.id', ondelete='CASCADE'), comment='角色ID(NULL=产品级默认BOM)')
     material_code: Mapped[str | None] = mapped_column(String(50), comment='物料编码')
     part_name: Mapped[str | None] = mapped_column(String(100), comment='产品部位')
-    cotton_usage: Mapped[float | None] = mapped_column(Numeric(10, 4), default=0, comment='棉花用量（克）- 单SKU标准用量')
+    cotton_usage: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), default=0, comment='棉花用量（克）- 单SKU标准用量')
     specification: Mapped[str | None] = mapped_column(String(100), comment='规格型号')
     supplier_id: Mapped[int | None] = mapped_column(Integer, ForeignKey('supplier.id'), comment='默认供应商ID')
     supplier_name: Mapped[str | None] = mapped_column(String(100), comment='供应商名称(冗余)')
@@ -244,7 +246,7 @@ class ProductAccessory(Base):
     part_name: Mapped[str | None] = mapped_column(String(100), comment='产品部位')
     accessory_name: Mapped[str] = mapped_column(String(100), nullable=False, comment='配件名称')
     specification: Mapped[str | None] = mapped_column(String(100), comment='规格型号')
-    quantity: Mapped[float] = mapped_column(Numeric(10, 4), nullable=False, default=1, comment='数量(单SKU标准用量)')
+    quantity: Mapped[Decimal] = mapped_column(Numeric(10, 4), nullable=False, default=1, comment='数量(单SKU标准用量)')
     supplier_id: Mapped[int | None] = mapped_column(Integer, ForeignKey('supplier.id'), comment='默认供应商ID')
     supplier_name: Mapped[str | None] = mapped_column(String(100), comment='供应商名称(冗余)')
     unit: Mapped[str | None] = mapped_column(String(20), default='个', comment='单位')

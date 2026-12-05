@@ -50,14 +50,24 @@ def test_migration_is_single_head_revising_121():
     cfg.set_main_option('script_location', str(_REPO / 'migrations'))
     script = ScriptDirectory.from_config(cfg)
 
-    # 2026-12-02：124（外发权限拉平）与 125（batch_import 回填）上线后 head 前进到 125；
-    # 122 回归为中间节点。断言 head 唯一且是最新迁移，并锁 121→122 的链。
+    # 断言：迁移图单 head，且 122 仍在主链上（122 的 down_revision 是 121）。
+    #
+    # 2026-12-04（代码审核 D1/D2/D3）：原断言把 head **字面量钉死**在
+    # 'pg_standalone_125_backfill_batch_import'，于是每新增一个迁移都要回来改这行
+    # ——而这条用例的意图是「单 head + 122 在链上」，不是「head 恰好是 125」。
+    # 改为按可达性断言：head 必须能沿 down_revision 走到 122。
+    # 单 head 与「122 仍是祖先」才是真正会被破坏的不变量。
     assert len(script.get_heads()) == 1, (
         '迁移图出现多 head —— alembic upgrade head 会直接失败'
     )
-    assert script.get_heads()[0] == 'pg_standalone_125_backfill_batch_import'
+    head = script.get_heads()[0]
     rev = script.get_revision('pg_standalone_122_csp_part_unique_index')
     assert rev.down_revision == 'pg_standalone_121_seed_outsource_preset_manage'
+
+    ancestors = {r.revision for r in script.iterate_revisions(head, 'base')}
+    assert 'pg_standalone_122_csp_part_unique_index' in ancestors, (
+        f'122 已不在 head({head}) 的祖先链上 —— 迁移图被改断了'
+    )
 
 
 def test_upgrade_backs_up_then_dedupes_then_swaps_index():

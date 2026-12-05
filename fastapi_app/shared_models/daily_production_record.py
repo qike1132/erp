@@ -31,7 +31,13 @@ class DailyProductionRecord(Base):
         String(20), nullable=False,
         comment='部门: filling=充棉部, handcraft=手工部, packaging=包装部'
     )
-    product_id: Mapped[int | None] = mapped_column(Integer, nullable=True, comment='关联产品ID')
+    # D5（2026-12-04 审核）：补外键（ondelete='SET NULL'，与同表 customer_id 一致）。
+    # 此前只存裸 id：产品删除后留悬空 id，报表 LEFT JOIN 静默丢行、库存联动静默跳过。
+    # 迁移 pg_standalone_129 以 NOT VALID 方式加约束（不扫表、不锁表）。
+    product_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey('product.id', ondelete='SET NULL'),
+        nullable=True, comment='关联产品ID',
+    )
     customer_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey('customer.id', ondelete='SET NULL'),
         nullable=True, comment='客户ID'
