@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, Integer, String, Text
+from sqlalchemy import DateTime, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from fastapi_app.shared_models import Base
@@ -16,6 +16,15 @@ from fastapi_app.shared_models import Base
 class AuditLog(Base):
     """系统级审计日志"""
     __tablename__ = 'audit_log'
+    # D1（2026-12-04 审核）：上面那段「无任何 SELECT 查询路径」的判断已被推翻 ——
+    # `tasks/audit_retention_task.py` 每天按 created_at 区间 + id 游标导出，并做
+    # count(*) 与按月 GROUP BY，26 万行全表扫。补最小覆盖索引 (created_at, id)。
+    #
+    # 必须写进 ORM（而不是只写在迁移里）：`alembic check` 会比对「模型 vs 库」，
+    # 只在迁移里建会被报成 remove_index，CI 直接把迁移校验打红。
+    __table_args__ = (
+        Index('idx_audit_created_id', 'created_at', 'id'),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     # 2026-10-31 索引体检（docs/db-index-analysis-2026-10-31.md）：本表为纯追加

@@ -54,11 +54,16 @@ D3 永久不生效，同时写路径还要维护这份无效索引。
 
 Review 注意
 ----
-ORM 侧同步在 `__table_args__` 声明了 `idx_stockreturn_status_date` 与
-`idx_purchase_order_source_ids_gin`，避免下次索引对齐迁移又把它们删掉。
-audit_log 的 `idx_audit_created_id` 刻意**不**写进模型：该表模型注释明确
-「不为读路径建索引」，写成纯 DDL 更诚实（模型加索引会被 autogenerate 当作
-结构声明，反而与注释冲突）。
+三条索引都同步在 ORM `__table_args__` 里声明（`audit_log` 的
+`idx_audit_created_id`、`stock_return` 的 `idx_stockreturn_status_date`、
+`purchase_order` 的 GIN）。两条原因：
+
+1. 避免下次「索引对齐」迁移又把它们删掉（0054/0106/0108 就是这么删的）；
+2. `alembic check`（CI 必跑）比对「模型 vs 库」：只在迁移里建、模型不声明，
+   会被判成 remove_index 直接打红 CI。
+
+`audit_log` 模型注释里「无任何 SELECT 查询路径」那句已同步改写 —— 保留任务
+就是那条查询路径（这正是 D1 的依据）。
 
 Revision ID: pg_standalone_127_review_20261204_missing_indexes
 Revises: pg_standalone_126_finished_stock_remark_manage
