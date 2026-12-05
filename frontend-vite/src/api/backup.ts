@@ -1,18 +1,7 @@
 import { get, post, put, del, upload, download } from './request'
-
-/**
- * 删除备份文件的响应。
- *
- * `records_cleaned === false` 表示「文件已删、DB 记录未清理」——
- * 后端为保证删除动作本身可重入而在这种情况下仍返回 success=true（B4），
- * 所以调用方必须看这个字段，不能只看 `success`。
- */
-export interface BackupDeleteResponse {
-  success: boolean
-  deleted?: string
-  records_cleaned?: boolean
-  warning?: string
-}
+// 删除备份的响应体来自生成层（schemas/backup.py → api.d.ts）；
+// B4 之后它带 records_cleaned / warning，调用方据此区分「记录是否已清理」。
+import type { BackupDeleteResponse } from '@/types/api'
 import type { ApiResponse } from '@/types'
 import type { BackupRestorePlanItem as GenBackupRestorePlanItem } from '@/types/api'
 
