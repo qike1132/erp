@@ -31,9 +31,10 @@ export function useWebSocket(options: UseWebSocketOptions) {
   /**
    * 取 WebSocket 一次性票据，带硬超时。
    *
-   * M9（2026-10-26）：路由取消走 `_silenceCanceled()`，返回的是**永不 settle**
-   * 的 Promise（不是 reject）。只把它改成 `routeCancel:false` 是一层修补；
-   * 这里再加一层硬上限，保证将来任何调用方误用 tracked 请求也不会把
+   * M9（2026-10-26）：路由取消会让这次 ticket 请求以 CanceledError 失败
+   * （2026-12-04 审核 F2：`_silenceCanceled` 已是恒等函数，取消不再「永不
+   * settle」）。只把它改成 `routeCancel:false` 是一层修补；这里再加一层硬上限，
+   * 保证将来任何调用方误用 tracked 请求（或网关挂住不响应）也不会把
    * `connecting` 永久钉在 true（那会让整个实例再也不可能重连）。
    */
   async function fetchTicketWithTimeout(): Promise<string> {

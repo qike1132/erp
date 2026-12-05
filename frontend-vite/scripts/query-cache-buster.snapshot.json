@@ -1,5 +1,5 @@
 {
   "_comment": "api.d.ts 变更后必须同步 bump main.ts 的 buster；由 check-query-cache-buster.mjs 维护",
-  "buster": "binfa-erp-v24",
-  "apiTypesSha256": "7e11aab0b52baf8d5794e63871c542f4e98c7f381808f89e8e4b245544e43798"
+  "buster": "binfa-erp-v25",
+  "apiTypesSha256": "0f58f5fb3ebc29cd1e96bd106a17060a5b93fb9729fc56dccbb7096da29ebb1e"
 }

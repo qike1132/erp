@@ -3,9 +3,11 @@
     <template v-if="form">
       <div class="co-form-group">
         <label class="co-label" for="es-stockin-customer">客户名称</label>
+        <!-- F4：label 补可访问名（UiSelect 内部 ComboboxInput 的 aria-label 只认 label） -->
         <UiSelect
           id="es-stockin-customer"
           v-model="form.customer"
+          label="客户名称"
           style="width: 100%"
           :options="customerOptions"
         />
@@ -17,7 +19,7 @@
       <div class="co-form-group">
         <label class="co-label">产品名称</label>
         <!-- 产品不可改：换产品等于换一条备货记录，后端 StockInUpdate 也没有 product_id -->
-        <UiInput :model-value="form.productName" disabled />
+        <UiInput :model-value="form.productName" label="产品名称" disabled />
       </div>
       <div class="co-form-group">
         <label class="co-label" for="es-stockin-quantity">备货数量</label>

@@ -2,14 +2,17 @@
   <div class="rp-filter-bar">
     <UiSelect
       v-model="filters.customer"
+      label="客户筛选"
       placeholder="全部客户"
       style="width: 180px; flex-shrink: 0"
       :options="customerOptions"
     />
 
     <div class="rp-field">
+      <!-- F4：label 提供可访问名（placeholder 只是视觉提示，不能当名字） -->
       <UiInput
         v-model="filters.product"
+        label="产品筛选"
         placeholder="产品名称 / SKU / 订单号"
         @keyup.enter="emit('search')"
       />

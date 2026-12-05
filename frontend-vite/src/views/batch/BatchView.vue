@@ -16,7 +16,8 @@
           >{{ c }}</button>
         </span>
         <div class="bt-header-search">
-          <UiInput v-model="filters.keyword" placeholder="搜索" style="width: 160px" />
+          <!-- F4：label 是可访问名（placeholder 只作视觉提示，不能当名字用） -->
+          <UiInput v-model="filters.keyword" label="关键字搜索" placeholder="搜索" style="width: 160px" />
           <!-- 立即应用关键字（不等 400ms 防抖）；键变化本身会触发一次查询 -->
           <UiButton variant="primary" @click="applyFilters"> 查询 </UiButton>
           <button class="bt-whitelist-btn" aria-label="设置" @click="showWhitelistModal = true">

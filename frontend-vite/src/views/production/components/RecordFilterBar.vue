@@ -25,6 +25,7 @@
     <UiSelect
       :model-value="filters.department"
       :options="deptOptions"
+      label="部门筛选"
       placeholder="全部部门"
       @update:model-value="(v: string) => emit('update:filters', { ...filters, department: v ?? '', page: 1 })"
     />
@@ -45,6 +46,7 @@
       v-if="createdByOptions.length > 1 || filters.createdBy"
       :model-value="filters.createdBy"
       :options="createdBySelectOptions"
+      label="录单人筛选"
       placeholder="全部录单人"
       @update:model-value="(v: string) => emit('update:filters', { ...filters, createdBy: v ?? '', page: 1 })"
     />

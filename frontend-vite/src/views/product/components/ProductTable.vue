@@ -33,7 +33,18 @@
           </div>
         </template>
         <template #column-body-image="{ row }">
-          <div v-if="(row as Product).image && !failedImageIds.has((row as Product).id)" class="pd-thumb-box" @click="emit('open-image', (row as Product).image_original ?? (row as Product).image!)" @error.capture="handleImageError($event, row as Product)">
+          <!-- F3（2026-12-04 审核）：缩略图可点开大图，补 role/tabindex/键盘与可访问名 -->
+          <div
+            v-if="(row as Product).image && !failedImageIds.has((row as Product).id)"
+            class="pd-thumb-box pd-thumb-btn"
+            role="button"
+            tabindex="0"
+            :aria-label="`查看 ${(row as Product).name} 的产品图片`"
+            @click="emit('open-image', (row as Product).image_original ?? (row as Product).image!)"
+            @keydown.enter="emit('open-image', (row as Product).image_original ?? (row as Product).image!)"
+            @keydown.space.prevent="emit('open-image', (row as Product).image_original ?? (row as Product).image!)"
+            @error.capture="handleImageError($event, row as Product)"
+          >
             <img loading="lazy" :src="thumbSrc(row as Product)" class="pd-thumb-img" :alt="(row as Product).name" />
           </div>
           <div v-else class="pd-thumb-box">
@@ -278,6 +289,8 @@ function handleImageError(event: Event, row: Product) {
   justify-content: center;
 }
 .pd-thumb-box:hover { transform: scale(1.05); box-shadow: 0 4px 12px rgba(0,0,0,0.15); }
+/* F3：缩略图现在是可聚焦入口，补焦点环（hover 的缩放不足以指示键盘位置） */
+.pd-thumb-btn:focus-visible { outline: 2px solid var(--color-primary-500); outline-offset: 2px; }
 .pd-thumb-img { width: 100%; height: 100%; object-fit: contain; }
 .pd-no-image {
   width: 100%;

@@ -4,7 +4,7 @@
       <div class="co-form-group">
         <label class="co-label">客户名称</label>
         <!-- 客户由关联出货明细带出，不可改 -->
-        <UiInput :model-value="form.customer" disabled />
+        <UiInput :model-value="form.customer" label="客户名称" disabled />
       </div>
       <div class="co-form-group">
         <label class="co-label">退货时间</label>
@@ -12,7 +12,7 @@
       </div>
       <div class="co-form-group">
         <label class="co-label">产品名称</label>
-        <UiInput :model-value="form.productName" disabled />
+        <UiInput :model-value="form.productName" label="产品名称" disabled />
       </div>
       <div class="co-form-group">
         <label class="co-label" for="er-quantity">退货数量</label>
@@ -38,7 +38,7 @@
       </div>
       <div class="co-form-group">
         <label class="co-label" for="er-reason">退货原因</label>
-        <UiInput id="er-reason" v-model="form.reason" style="width: 100%" />
+        <UiInput id="er-reason" v-model="form.reason" label="退货原因" style="width: 100%" />
       </div>
       <div class="co-form-group">
         <label class="co-label" for="er-note">备注</label>

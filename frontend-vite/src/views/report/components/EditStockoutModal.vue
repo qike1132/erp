@@ -6,6 +6,7 @@
         <UiSelect
           id="eso-customer"
           v-model="form.customer"
+          label="客户名称"
           style="width: 100%"
           :options="customerOptions"
           :disabled="isDeduction"
@@ -19,7 +20,7 @@
       <div class="co-form-group">
         <label class="co-label">产品名称</label>
         <!-- 产品不可改：换产品等于换一条出货记录，后端 StockOutUpdate 也没有 product_id -->
-        <UiInput :model-value="form.productName" disabled />
+        <UiInput :model-value="form.productName" label="产品名称" disabled />
       </div>
       <div class="co-form-group">
         <label class="co-label" for="eso-quantity">出货数量</label>

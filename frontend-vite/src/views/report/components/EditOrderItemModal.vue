@@ -4,7 +4,7 @@
       <div class="co-form-group">
         <label class="co-label">产品名称</label>
         <!-- 产品不可改：换产品等于换一条明细，后端 OrderItemUpdate 也没有 product_id -->
-        <UiInput :model-value="form.productName" disabled />
+        <UiInput :model-value="form.productName" label="产品名称" disabled />
       </div>
       <div class="co-form-group">
         <label class="co-label" for="eoi-quantity">数量</label>

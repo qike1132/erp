@@ -17,6 +17,9 @@
         <button class="fr-cancel" @click="cancel">取消</button>
       </template>
     </template>
+    <!-- 2026-12-04 审核 B1：无写权限时只读展示，不渲染可点入口
+         （否则点了必定 403）。权限判断放在本组件内，父组件无需感知。 -->
+    <span v-else-if="!canEdit" class="fr-readonly">{{ remark || '—' }}</span>
     <button v-else class="fr-view" @click="startEdit">{{ remark || '点击填写' }}</button>
   </div>
 </template>
@@ -28,7 +31,8 @@
  * 从 FinishedStockView 抽出：编辑态/草稿/保存中都在本组件内维护，父级只关心
  * save 事件（拿到最终文本）。父级按 row-key 控制哪一行在编辑（editing）。
  */
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{
   /** 当前行备注（已保存值） */
@@ -50,6 +54,26 @@ const emit = defineEmits<{
 
 const draft = ref(props.remark || '')
 const inputRef = ref<HTMLInputElement | null>(null)
+
+/**
+ * B1（2026-12-04 审核）：备注写权限。
+ *
+ * 后端 `PUT /finished-stock/remark` 已改用 `stockin_manage` 或独立的
+ * `finished_stock_remark_manage`；只读导航码（stock_view / finished_stock_view）
+ * 不再有权写入。这里与之保持一致：无写权限时渲染只读文本，不给出「点了必 403」的假入口。
+ *
+ * 为什么用 try 兜底为 true：本组件是叶子组件，也被单测/独立场景直接 mount，
+ * 那时没有活跃的 Pinia 实例，`useAuthStore()` 会抛错。此处只决定「渲染不渲染入口」，
+ * **真正的权限由后端强制**（无权限调用 upsert_remark 必 403），所以退化为「渲染入口」
+ * 不构成越权，只是回到改造前的观感。
+ */
+const canEdit = computed(() => {
+  try {
+    return useAuthStore().hasAnyPermission(['stockin_manage', 'finished_stock_remark_manage'])
+  } catch {
+    return true
+  }
+})
 
 // 进入编辑态时用最新已存值重置草稿；退出时丢弃（取消语义）。
 watch(() => props.editing, (on) => {
@@ -86,6 +110,7 @@ function onEsc(e: KeyboardEvent) {
 
 <style scoped>
 .fr-cell { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.fr-readonly { flex: 1; min-width: 0; padding: 4px 8px; font-size: var(--fs-caption); color: var(--color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fr-view {
   flex: 1; min-width: 0; text-align: left; padding: 4px 8px; border: 1px solid transparent;
   border-radius: 8px; background: transparent; font-family: inherit; font-size: var(--fs-caption);

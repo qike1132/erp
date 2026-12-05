@@ -78,9 +78,10 @@
                   <span v-else class="oso-cell-muted">未配置</span>
                 </td>
                 <td class="oso-td-center" style="width: 130px;">
-                  <span class="oso-proc-badge" @click.stop="openDetail(item)">
+                  <!-- F3（2026-12-04 审核）：徽标是可点入口，必须能被键盘触达 -->
+                  <button type="button" class="oso-proc-badge" @click.stop="openDetail(item)">
                     <FontAwesomeIcon icon="route" aria-hidden="true" /> 查看工序
-                  </span>
+                  </button>
                 </td>
                 <td class="oso-td-left">
                   <template v-if="visibleSkus(item).length > 0">
@@ -322,6 +323,9 @@ function statusClass(item: Pick<OutsourceOrderRow, 'total_processes' | 'complete
   transition: background 0.2s ease;
 }
 .oso-proc-badge:hover { background: var(--color-primary-100); }
+/* F3：由 span 改为 button —— 需要复位浏览器默认按钮样式并补焦点环 */
+.oso-proc-badge { border: 0; font: inherit; cursor: pointer; }
+.oso-proc-badge:focus-visible { outline: 2px solid var(--color-primary-500); outline-offset: 2px; }
 
 .oso-empty {
   display: flex;

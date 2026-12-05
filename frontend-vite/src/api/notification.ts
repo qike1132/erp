@@ -47,8 +47,10 @@ export function getNotificationTypeLabel(type: string): string {
 
 export const notificationApi = {
   // 通知中心跨路由存活（不是任何路由的从属数据）：必须 routeCancel:false，
-  // 否则切路由 abort 后 _silenceCanceled 让 Promise 永不 settle，
-  // notificationMemoryCache 的 inflight 死条目永不清理（P1-09）。
+  // 否则切路由 abort 会让本次请求以 CanceledError 失败，
+  // notificationMemoryCache 的 inflight 条目按错误路径清理（多一次失败往返）。
+  // 2026-12-04 审核 F2：_silenceCanceled 已是恒等函数（不再「永不 settle」），
+  // 但「切页即丢本次通知数据」不变，故仍保持 routeCancel:false。
   // M-38（2026-11-21 审计）：30s 轮询声明 silent403——权限不符时不再每 30s 弹一次
   // 「权限不足」（403 风暴残留面）；未读数静默降级，不打扰用户。
   unreadCount: () => get<{ count: number }>('/notifications/unread-count', undefined, { routeCancel: false, silent403: true }),

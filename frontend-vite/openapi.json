@@ -17972,13 +17972,13 @@
         }
       }
     },
-    "/api/v1/dead-letter/dead-letter": {
+    "/api/v1/dead-letter": {
       "get": {
         "tags": [
           "死信队列"
         ],
         "summary": "查看死信队列中的失败任务",
-        "operationId": "list_dead_letter_api_v1_dead_letter_dead_letter_get",
+        "operationId": "list_dead_letter_api_v1_dead_letter_get",
         "parameters": [
           {
             "name": "limit",
@@ -18032,13 +18032,13 @@
         }
       }
     },
-    "/api/v1/dead-letter/dead-letter/{task_id}/retry": {
+    "/api/v1/dead-letter/{task_id}/retry": {
       "post": {
         "tags": [
           "死信队列"
         ],
         "summary": "重试死信队列中的失败任务",
-        "operationId": "retry_dead_letter_task_api_v1_dead_letter_dead_letter__task_id__retry_post",
+        "operationId": "retry_dead_letter_task_api_v1_dead_letter__task_id__retry_post",
         "parameters": [
           {
             "name": "task_id",
@@ -18074,13 +18074,13 @@
         }
       }
     },
-    "/api/v1/dead-letter/dead-letter/{task_id}": {
+    "/api/v1/dead-letter/{task_id}": {
       "delete": {
         "tags": [
           "死信队列"
         ],
         "summary": "从死信队列中移除失败任务",
-        "operationId": "remove_dead_letter_task_api_v1_dead_letter_dead_letter__task_id__delete",
+        "operationId": "remove_dead_letter_task_api_v1_dead_letter__task_id__delete",
         "parameters": [
           {
             "name": "task_id",
@@ -18116,13 +18116,13 @@
         }
       }
     },
-    "/api/v1/dead-letter/dead-letter/stats": {
+    "/api/v1/dead-letter/stats": {
       "get": {
         "tags": [
           "死信队列"
         ],
         "summary": "死信队列统计",
-        "operationId": "dead_letter_stats_api_v1_dead_letter_dead_letter_stats_get",
+        "operationId": "dead_letter_stats_api_v1_dead_letter_stats_get",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -20526,6 +20526,16 @@
             "type": "string",
             "title": "Deleted",
             "default": ""
+          },
+          "records_cleaned": {
+            "type": "boolean",
+            "title": "Records Cleaned",
+            "default": true
+          },
+          "warning": {
+            "type": "string",
+            "title": "Warning",
+            "default": ""
           }
         },
         "type": "object",
@@ -22119,6 +22129,17 @@
             "type": "array",
             "title": "Issues",
             "default": []
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
           }
         },
         "type": "object",
@@ -22129,7 +22150,7 @@
           "size"
         ],
         "title": "BackupValidationResponse",
-        "description": "备份验证响应"
+        "description": "备份验证响应。\n\n⚠️ 两个布尔字段语义不同，不要混读（2026-12-04 代码审核 B11）：\n\n- ``success``：**本次校验请求是否被执行完成**（HTTP 层成功），恒定 true\n  不代表备份可用；\n- ``valid``：**备份本身的校验结论**，false 即「这份备份不能用于还原」。\n\n「已加密但未提供密码」「解密失败」属 ``success=True`` + ``valid=False`` +\n``error_code`` 非空 —— 流程跑完了，但结论是无法校验/无效。调用方（前端、\n运维脚本、监控）必须以 ``valid`` 与 ``error_code`` 判定，不得只看 HTTP 200。"
       },
       "BatchAssignRequest": {
         "properties": {

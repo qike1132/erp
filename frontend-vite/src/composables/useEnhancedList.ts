@@ -62,10 +62,12 @@ export function useEnhancedList<T>(opts: Options) {
   const { data, isLoading, isFetching, refetch } = useQuery({
     queryKey: qk,
     // routeCancel: false —— 查询请求归 Vue Query 缓存所有，不属于任何路由。
-    // 默认参与路由取消时，请求在途中切走页面会被 abort，而 _silenceCanceled 把取消
-    // 变成永不 settle 的 Promise → 该 queryKey 永久停在 fetchStatus='fetching'，
-    // 用户再切回来时 useQuery 不复用/不重取，页面永远显示「加载中」且刷新也救不回
-    // （2026-10-22 登录后仪表盘无数据是同源事故，这里覆盖全部列表页）。
+    // 默认参与路由取消时，请求在途中切走页面会被 abort（以 CanceledError reject）。
+    // 2026-12-04 审核 F2：_silenceCanceled 现在是恒等函数（取消照常 reject，不再
+    // 返回永不 settle 的 Promise），所以调用方会正常拿到错误而不会挂死；但被 abort
+    // 的那次查询仍会被 Vue Query 标记为失败，切回来时要多一次重取才能拿到数据。
+    // 保持 routeCancel:false 的收益是「请求本身不被路由切换打断」，避免
+    // 2026-10-22 登录后仪表盘无数据那类「切页即丢数据」事故（覆盖全部列表页）。
     queryFn: async () => {
       // M-39（2026-11-21 审计）：total 写共享 ref 需代际守卫——快速翻页/切筛选时
       // 旧 key 响应后到会把新页 total 覆盖成旧值（items 与「共 N 条」错页）。

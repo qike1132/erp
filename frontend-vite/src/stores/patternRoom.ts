@@ -11,7 +11,6 @@
  * 对比方案：Dashboard 使用 TanStack Vue Query 的 SWR（staleTime: 30s），
  * 本 store 为 pattern-room 提供同等能力，且不改动现有 composable 的对外 API。
  */
-import { defineStore } from 'pinia'
 import { patternRoomApi, type GroupedListResponse, type ProjectStatus } from '@/api/patternRoom'
 import type { GroupedListParams } from '@/api/patternRoom'
 import { patternMakerApi, type PatternMaker } from '@/api/patternMaker'
@@ -127,7 +126,21 @@ function loadPersisted(): PersistedShape | null {
   }
 }
 
-export const usePatternRoomStore = defineStore('patternRoom', () => {
+/**
+ * F6（2026-12-04 审核）：本 store **没有响应式状态**——缓存全是普通变量
+ * （`groupedCache` / `patternMakersCache` / `_inflight*`），返回对象只有函数。
+ * 用 Pinia 承载的后果：
+ *
+ * 1. 看着像响应式，实际任何写缓存都不会触发视图更新（devtools 里也是空的）；
+ * 2. 与 `stores/auth.ts` 形成循环依赖：auth 顶层静态 import 本模块取 `clear()`，
+ *    本模块又要在 `prefetch()` 里 `await import('@/stores/auth')` 拿权限——
+ *    靠动态 import 掩盖，谁把它改成静态 import 就在模块初始化期炸。
+ *
+ * 因此改为**模块级单例**：导出名与调用姿势（`usePatternRoomStore()`）保持不变，
+ * 3 个 composable + 登录预取 + 登出清理都无需改动；`useAuthStore()` 也不再依赖
+ * 「Pinia 已安装」这一前提。
+ */
+function createPatternRoomStore() {
   /** 分组列表缓存（内存，按查询条件分 key） */
   let groupedCache: Record<string, GroupedCacheEntry> = {}
   /** 版师列表缓存（内存） */
@@ -196,9 +209,12 @@ export const usePatternRoomStore = defineStore('patternRoom', () => {
     if (page) params.page = page
 
     // routeCancel: false —— fetchGrouped 的结果归 store 缓存与单飞表所有，不属于
-    // 任何路由。登录预取后紧跟 router.push，若参与路由取消，_silenceCanceled 会让
-    // 这个 Promise 永不 settle：下面 .finally 永不执行 → _inflightGrouped 残留死
-    // 条目 → 之后进 /pattern-room 复用同一死 Promise，页面永久停在「加载中」。
+    // 任何路由。登录预取后紧跟 router.push，若参与路由取消，这次请求会以
+    // CanceledError 失败：.catch 分支清掉 _inflightGrouped 后，进 /pattern-room
+    // 需要重新发起一次请求才能拿到数据（多一次往返、首屏空窗）。
+    // 2026-12-04 审核 F2：_silenceCanceled 已是恒等函数（取消照常 reject，
+    // .finally 会执行、死条目会清理），所以不再是「永久卡在加载中」，
+    // 但 routeCancel:false 仍能省掉这次失败往返，故保留。
     const p = patternRoomApi.getGroupedList(params, { routeCancel: false })
       .then((res) => {
         if (requestGeneration === generation) {
@@ -317,4 +333,20 @@ export const usePatternRoomStore = defineStore('patternRoom', () => {
     prefetch,
     clear,
   }
-})
+}
+
+/** 单例类型（供调用方标注变量，避免 any）。 */
+export type PatternRoomStore = ReturnType<typeof createPatternRoomStore>
+
+let _instance: PatternRoomStore | null = null
+
+/**
+ * 取打样间缓存单例。
+ *
+ * 保留原 Pinia 的调用姿势（`usePatternRoomStore()`），但**不依赖 Pinia 实例**：
+ * 本 store 全是普通变量 + 函数，没有需要 store 容器管理的响应式状态。
+ */
+export function usePatternRoomStore(): PatternRoomStore {
+  if (_instance === null) _instance = createPatternRoomStore()
+  return _instance
+}

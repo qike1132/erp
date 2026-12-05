@@ -64,7 +64,15 @@
         </thead>
         <tbody>
           <template v-for="node in inventoryList" :key="node.id">
-            <tr :class="['ip-row', 'ip-parent', { 'ip-open': isOpen(node.id) }]" @click="toggle(node.id)">
+            <!-- F3（2026-12-04 审核）：展开行补键盘可达 + aria-expanded，读屏能听出「已展开/已折叠」 -->
+            <tr
+              :class="['ip-row', 'ip-parent', { 'ip-open': isOpen(node.id) }]"
+              tabindex="0"
+              :aria-expanded="isOpen(node.id)"
+              @click="toggle(node.id)"
+              @keydown.enter="toggle(node.id)"
+              @keydown.space.prevent="toggle(node.id)"
+            >
               <td class="left">
                 <span class="ip-caret"><FontAwesomeIcon icon="chevron-right" aria-hidden="true" /></span>
                 <strong class="ip-name">{{ node.name }}</strong>
@@ -232,6 +240,8 @@ function exportInventory() {
 .ip-table th.left, .ip-table td.left { text-align: left; }
 .ip-parent { cursor: pointer; background: #fbfcff; }
 .ip-parent:hover { background: var(--color-primary-50); }
+/* F3：行可聚焦，必须给出可见焦点环（键盘用户唯一的当前位置指示） */
+.ip-parent:focus-visible { outline: 2px solid var(--color-primary-500); outline-offset: -2px; }
 .ip-caret { display: inline-block; width: 14px; color: var(--color-text-muted); transition: transform 0.2s; }
 .ip-parent.ip-open .ip-caret { transform: rotate(90deg); }
 .ip-child td { background: #fcfdff; }

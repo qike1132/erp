@@ -10,8 +10,10 @@
     <div v-for="(d, idx) in details" :key="idx" class="csd-detail-item">
       <div class="csd-detail-row">
         <div class="csd-field csd-field-cust">
+          <!-- F4：明细行客户选择器需要可访问名（多行同构，靠 label 区分「客户」） -->
           <UiSelect
             v-model="d.customer_id"
+            label="客户"
             placeholder="选择客户"
             :options="customerOptions"
             style="width: 100%"

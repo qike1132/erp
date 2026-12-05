@@ -1,5 +1,11 @@
 import axios from 'axios'
-import type { AxiosInstance, InternalAxiosRequestConfig, AxiosResponse, AxiosError } from 'axios'
+import type {
+  AxiosError,
+  AxiosInstance,
+  AxiosRequestConfig,
+  AxiosResponse,
+  InternalAxiosRequestConfig,
+} from 'axios'
 import { devLog } from '@/utils/devLog'
 import { extractErrorBody } from './errorBody'
 
@@ -10,7 +16,11 @@ import { extractErrorBody } from './errorBody'
 // 文件下载(blob/arraybuffer)、502/503/504 重试退避。
 
 let isRedirecting401 = false
-let isShowing403 = false
+
+// 2026-12-04 代码审核 F7：403 提示按「端点 + 文案」各自去重（原为全局单布尔窗口，
+// 窗口内其他端点的 403 全被吞掉 → 用户零感知）。键 → 上次提示时间戳。
+const _shown403At = new Map<string, number>()
+const _403_TOAST_WINDOW_MS = 3000
 
 // CSRF Token 内存缓存：优先从缓存读取，避免 document.cookie 被 XSS 窃取
 // 首次请求时从响应头 x-csrf-token 获取并缓存，后续请求直接使用
@@ -35,11 +45,35 @@ function getCsrfFromCookie(): string {
   return match ? decodeURIComponent(match[1] ?? '') : ''
 }
 
-const service: AxiosInstance = axios.create({
+const axiosInstance: AxiosInstance = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '/api/v1',
   timeout: 15000,
   withCredentials: true,
 })
+
+/**
+ * F10（2026-12-04 审核）：把 axios 实例声明成「已解包」的 HTTP 客户端。
+ *
+ * 响应拦截器（下方）在**运行时**已经把 `AxiosResponse` 拆成 `response.data`，
+ * 但实例类型仍是 AxiosInstance —— 于是每个封装函数都得写 `as Promise<T>` 把
+ * 类型骗回来（原先 8 处），axios 的泛型链被彻底打断，改一个返回值类型
+ * 全链路都不会报错。
+ *
+ * 这里用一份显式接口描述「运行时真实行为」：方法返回的是**解包后的业务数据**。
+ * 拦截器仍然挂在原始 axiosInstance 上（需要 AxiosInstance 的类型）。
+ * 这是一次性、集中在一处的类型断言（`as unknown as HttpClient`），
+ * 换来调用侧 0 处断言。
+ */
+export interface HttpClient {
+  <T = unknown>(config: InternalAxiosRequestConfig): Promise<T>
+  get<T = unknown>(url: string, config?: AxiosRequestConfig): Promise<T>
+  post<T = unknown>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T>
+  put<T = unknown>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T>
+  patch<T = unknown>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T>
+  delete<T = unknown>(url: string, config?: AxiosRequestConfig): Promise<T>
+}
+
+const service: HttpClient = axiosInstance as unknown as HttpClient
 
 /** 带扩展标记的请求配置（用于 401 刷新重放控制） */
 type RetryableAxiosConfig = InternalAxiosRequestConfig & {
@@ -88,7 +122,7 @@ async function refreshAccessToken(): Promise<boolean | 'rate_limited' | 'transie
   return _refreshPromise
 }
 
-service.interceptors.request.use((config: InternalAxiosRequestConfig) => {
+axiosInstance.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   const method = config.method?.toLowerCase()
   if (method && ['post', 'put', 'delete', 'patch'].includes(method)) {
     // PC 端登录是 Cookie 认证（无 Bearer），后端不会在响应头设置 X-CSRF-Token，
@@ -104,7 +138,7 @@ service.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   return config
 })
 
-service.interceptors.response.use(
+axiosInstance.interceptors.response.use(
   (response: AxiosResponse) => {
     const csrfFromHeader = response.headers['x-csrf-token']
     if (csrfFromHeader) {
@@ -150,13 +184,26 @@ service.interceptors.response.use(
       // 声明 silent403，避免每 30s 一次的权限弹窗风暴（3s 去重窗只防并发不防周期）。
       const cfg = error.config as (typeof error.config & { silent403?: boolean }) | undefined
       if (cfg?.silent403) return Promise.reject(error)
-      if (!isShowing403) {
-        isShowing403 = true
+      // 2026-12-04 代码审核 F7：原实现是一个**全局** 3 秒布尔窗口
+      // （isShowing403）——窗口内所有其他端点的 403 只进 console.warn，用户
+      // 零感知（典型：页面并发拉 5 个接口，只有第一个 403 会提示，其余静默）。
+      // 现改为按「端点 + 文案」维度各自去重：同一端点 3 秒内只提示一次（防抖），
+      // 不同端点互不吞没。
+      const dedupeKey = `${error.config?.method ?? ''} ${error.config?.url ?? ''}|${detail}`
+      const now = Date.now()
+      const lastShown = _shown403At.get(dedupeKey) ?? 0
+      if (now - lastShown >= _403_TOAST_WINDOW_MS) {
+        _shown403At.set(dedupeKey, now)
         try {
           const { toast } = await import('@/composables/useToast')
           toast.warning(detail, { duration: 3000 })
         } catch { /* composable 不可用时静默降级 */ }
-        setTimeout(() => { isShowing403 = false }, 3000)
+        // 顺带清理过期键，避免长时间运行后 Map 无限增长（端点数是有限集）
+        if (_shown403At.size > 200) {
+          for (const [k, at] of _shown403At) {
+            if (now - at > _403_TOAST_WINDOW_MS) _shown403At.delete(k)
+          }
+        }
       }
     }
     return Promise.reject(error)
@@ -171,6 +218,26 @@ const _inflightGet = new Map<string, Promise<unknown>>()
 
 // 路由切换时取消上一路由的未完成 GET，避免旧响应回填新页面
 const _pendingControllers = new Set<AbortController>()
+
+// 2026-12-04 审核 F1：去重键必须区分「谁持有这次请求的取消权」。
+// 旧实现只用 url+params+#rc，忽略 options.signal —— A 组件带 signal 调用、
+// B 组件同参数不带 signal 时会命中同一条目，B 拿到 A 的 Promise；A 一旦 abort
+// （路由切换/组件卸载），B 的请求被连带取消，表现为「B 莫名失败或卡加载」。
+//
+// 用 WeakMap 给每个 AbortSignal 分配稳定 id：同一 signal 的多次调用仍能去重
+// （同一组件重复调用同一接口是常见且安全场景），不同 signal 各自单飞。
+const _signalIds = new WeakMap<AbortSignal, number>()
+let _nextSignalId = 0
+
+function _signalKey(signal?: AbortSignal): string {
+  if (!signal) return 'nosig'
+  let id = _signalIds.get(signal)
+  if (id === undefined) {
+    id = ++_nextSignalId
+    _signalIds.set(signal, id)
+  }
+  return `sig:${id}`
+}
 
 export function createTrackedController(): AbortController {
   const controller = new AbortController()
@@ -199,15 +266,28 @@ export function isCanceledError(error: unknown): boolean {
  *
  * 展示层若不想把取消当失败提示，用 isCanceledError(error) 过滤即可；
  * 这比让整条链路悬空安全得多。
+ *
+ * 2026-12-04 审核 F2：H8 修好后本函数已退化为**恒等函数**，名字里的
+ * 「silence」是历史遗留（保留名字是为了不改 20+ 处调用点与既有测试）。
+ * 行为以本 docstring 为准：**不吞取消，原样透传**。若看到别处注释说它
+ * 「返回永不 settle 的 Promise」，那条注释是旧的、错的。
  */
 export function _silenceCanceled<T>(promise: Promise<T>): Promise<T> {
   return promise
 }
 
-function _dedupeKey(url: string, params?: Record<string, unknown>, routeCancel = true): string {
-  // routeCancel 决定 Promise 被 abort 后是否永不 settle，两种语义不能共用去重条目
-  // （P2-72）：同一 url+params 的 tracked 与 untracked 调用必须各自单飞。
-  return `${url}?${params ? JSON.stringify(params) : ''}#rc:${routeCancel}`
+function _dedupeKey(
+  url: string,
+  params?: Record<string, unknown>,
+  routeCancel = true,
+  signal?: AbortSignal,
+): string {
+  // 三个维度共同决定「能否共享同一条在途 Promise」：
+  // - routeCancel：决定是否注册到 _pendingControllers（会被 abortPendingRequests 取消），
+  //   两种生命周期不能共用条目（P2-72）；
+  // - signal：决定「谁能取消这次请求」，不同持有者的 signal 必须各自单飞
+  //   （F1：否则 A abort 会连带取消 B）。
+  return `${url}?${params ? JSON.stringify(params) : ''}#rc:${routeCancel}#${_signalKey(signal)}`
 }
 
 export function get<T>(
@@ -216,8 +296,9 @@ export function get<T>(
   options?: { signal?: AbortSignal; routeCancel?: boolean; silent403?: boolean },
 ): Promise<T> {
   const routeCancel = options?.routeCancel !== false
-  const key = _dedupeKey(url, params, routeCancel)
+  const key = _dedupeKey(url, params, routeCancel, options?.signal)
   const existing = _inflightGet.get(key)
+  // 去重表按 unknown 存（不同调用方 T 不同），命中时按调用方声明的 T 返回
   if (existing) return existing as Promise<T>
   // 读接口快速失败：单次请求（axios 15s 超时即抛错），不做网络重试。
   // 叠加重试会让 UI 的"加载中"最长挂约 48s；失败后由前端错误态 + 重试按钮兜底。
@@ -229,7 +310,7 @@ export function get<T>(
     if (options.signal.aborted) controller.abort()
     else options.signal.addEventListener('abort', () => controller.abort(), { once: true })
   }
-  const raw = service.get(url, { params, signal: controller.signal }) as Promise<T>
+  const raw = service.get<T>(url, { params, signal: controller.signal })
   const p = _silenceCanceled(raw)
   _inflightGet.set(key, p)
   // finally 会派生一个与原 Promise 同状态的新 Promise；若原请求失败（403/401/网络错误），
@@ -297,17 +378,17 @@ export function post<T>(
       // 用 !== undefined 而不是真值判断：axios 里 timeout:0 表示「不限时」，
       // 调用方显式传 0 时不能被静默改回 15s 默认值。
       ...(opts?.timeout !== undefined ? { timeout: opts.timeout } : {}),
-    }) as Promise<T>,
+    }),
     opts?.retryable === true,
   )
 }
 
 export function put<T>(url: string, data?: unknown, opts?: { retryable?: boolean }): Promise<T> {
-  return executeWriteWithRetry(() => service.put(url, data) as Promise<T>, opts?.retryable === true)
+  return executeWriteWithRetry(() => service.put<T>(url, data), opts?.retryable === true)
 }
 
 export function del<T>(url: string, opts?: { retryable?: boolean }): Promise<T> {
-  return executeWriteWithRetry(() => service.delete(url) as Promise<T>, opts?.retryable === true)
+  return executeWriteWithRetry(() => service.delete<T>(url), opts?.retryable === true)
 }
 
 /**
@@ -319,13 +400,13 @@ export function upload<T>(url: string, formData: FormData, headers?: Record<stri
   return service.post(url, formData, {
     headers,
     ...(timeout !== undefined ? { timeout } : {}),
-  }) as Promise<T>
+  })
 }
 
 /** POST 请求下载文件（用于需要 POST body 的文件下载场景） */
 export async function postDownload(url: string, data: unknown, filename: string): Promise<void> {
   // 响应拦截器返回 response.data，因此 res 已是 Blob（responseType: 'blob'）
-  const blob = await service.post(url, data, { responseType: 'blob', timeout: 10 * 60 * 1000 }) as unknown as Blob
+  const blob = await service.post<Blob>(url, data, { responseType: 'blob', timeout: 10 * 60 * 1000 })
   const link = document.createElement('a')
   link.href = URL.createObjectURL(blob)
   link.download = filename

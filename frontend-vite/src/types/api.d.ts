@@ -80,6 +80,8 @@ export interface BackupChunkInfo {
 export interface BackupDeleteResponse {
   success?: boolean
   deleted?: string
+  records_cleaned?: boolean
+  warning?: string
 }
 
 export interface BackupFullRequest {
@@ -346,6 +348,7 @@ export interface BackupValidationResponse {
   total_rows?: number | null
   created_at?: string | null
   issues?: Array<string>
+  error_code?: string | null
 }
 
 export interface BatchAssignRequest {

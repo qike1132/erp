@@ -15,14 +15,15 @@
           <th class="th-prog" rowspan="2">进度</th>
         </tr>
         <tr>
+          <!-- 2026-12-04 审核 F3：排序入口必须是真 button（th 上的 @click 键盘不可达），
+               aria-sort 仍留在 th 上（这是 ARIA 规范要求的位置）。 -->
           <th
             v-for="col in SORT_COLS"
             :key="col.key"
             class="th-num th-sortable"
             :aria-sort="sortField === col.key ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'"
-            @click="emit('toggle-sort', col.key)"
           >
-            <span class="th-inner">
+            <button type="button" class="th-sort-btn" @click="emit('toggle-sort', col.key)">
               {{ col.label }}
               <FontAwesomeIcon
                 v-if="sortField === col.key"
@@ -30,12 +31,21 @@
                 aria-hidden="true"
               />
               <FontAwesomeIcon v-else icon="sort" class="th-sort-muted" aria-hidden="true" />
-            </span>
+            </button>
           </th>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="s in rows" :key="`${s.customer_name}|${s.product_name}`" @click="emit('open-detail', { barcode: s.barcode, name: s.product_name, customer: s.customer_name })">
+        <!-- 行本身可聚焦 + Enter/Space 打开详情（F3：原先只有 @click，键盘用户无法展开） -->
+        <tr
+          v-for="s in rows"
+          :key="`${s.customer_name}|${s.product_name}`"
+          class="sp-row-clickable"
+          tabindex="0"
+          @click="emit('open-detail', { barcode: s.barcode, name: s.product_name, customer: s.customer_name })"
+          @keydown.enter="emit('open-detail', { barcode: s.barcode, name: s.product_name, customer: s.customer_name })"
+          @keydown.space.prevent="emit('open-detail', { barcode: s.barcode, name: s.product_name, customer: s.customer_name })"
+        >
           <td class="td-cust">{{ s.customer_name }}</td>
           <td class="td-factory"><span class="sp-fb" :class="`fb-${factoryTone(s.factory)}`">{{ s.factory || '未标注' }}</span></td>
           <td class="td-prod"><span class="sp-prod">{{ s.product_name }}</span></td>
@@ -202,11 +212,31 @@ function progCls(pct: number): string {
   color: var(--color-primary-500);
 }
 
-.th-inner {
+/* F3：排序按钮铺满单元格，视觉与原「整格可点」一致，但键盘可聚焦、可激活 */
+.th-sort-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 4px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
 }
+
+.th-sort-btn:focus-visible,
+.sp-row-clickable:focus-visible {
+  outline: 2px solid var(--color-primary-500);
+  outline-offset: -2px;
+}
+
+.sp-row-clickable {
+  cursor: pointer;
+}
+
 
 .th-sort-muted {
   opacity: 0.25;

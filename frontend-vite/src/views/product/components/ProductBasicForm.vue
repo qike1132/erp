@@ -2,39 +2,43 @@
   <div class="pd-section">
     <form @submit.prevent="handleAdd">
       <div class="pd-form-group">
-        <label class="pd-label">产品名称</label>
+        <!-- F4（2026-12-04 审核）：label 必须用 for 绑定 input 的 id（点击标签能聚焦控件），
+             且可访问名必须是**字段名**而不是示例文案 —— 原先 aria-label 写的是
+             「例如：小熊毛绒玩具」，读屏念出的是示例值，输入后 placeholder 消失更无从判断。 -->
+        <label class="pd-label" for="pd-product-name">产品名称</label>
         <div class="pd-input-wrap">
           <FontAwesomeIcon icon="tag" class="pd-input-icon" aria-hidden="true" />
-          <input v-model="form.name" type="text" class="pd-input" required placeholder="例如：小熊毛绒玩具" name="product-name" autocomplete="off" aria-label="例如：小熊毛绒玩具" />
+          <input id="pd-product-name" v-model="form.name" type="text" class="pd-input" required placeholder="例如：小熊毛绒玩具" name="product-name" autocomplete="off" />
         </div>
       </div>
       <div class="pd-form-group">
-        <label class="pd-label">69码</label>
+        <label class="pd-label" for="pd-product-barcode">69码</label>
         <div class="pd-input-wrap">
           <FontAwesomeIcon icon="barcode" class="pd-input-icon" aria-hidden="true" />
-          <input v-model="form.barcode" type="text" class="pd-input" placeholder="例如：6958085574210" name="barcode" autocomplete="off" aria-label="例如：6958085574210" />
+          <input id="pd-product-barcode" v-model="form.barcode" type="text" class="pd-input" placeholder="例如：6958085574210" name="barcode" autocomplete="off" />
         </div>
       </div>
       <div class="pd-form-group">
-        <label class="pd-label">产品价格</label>
+        <label class="pd-label" for="pd-product-price">产品价格</label>
         <div class="pd-input-wrap">
           <FontAwesomeIcon icon="yen-sign" class="pd-input-icon" aria-hidden="true" />
-          <input v-model.number="form.price" type="number" class="pd-input" step="0.01" min="0" placeholder="请输入产品价格" name="price" autocomplete="off" aria-label="请输入产品价格" />
+          <input id="pd-product-price" v-model.number="form.price" type="number" class="pd-input" step="0.01" min="0" placeholder="请输入产品价格" name="price" autocomplete="off" />
         </div>
       </div>
       <!-- 盲盒配置：勾选「盲盒」后展开「该 SKU 有隐藏款」与「盲盒隐藏款装箱配比」 -->
       <ProductBlindBoxFields v-model="blindBox" prefix="create" />
       <div class="pd-form-group">
-        <label class="pd-label">工厂</label>
+        <label class="pd-label" for="pd-product-factory">工厂</label>
         <div class="pd-input-wrap">
           <FontAwesomeIcon icon="industry" class="pd-input-icon" aria-hidden="true" />
-          <select v-model="form.factory" class="pd-input pd-select" name="factory" aria-label="工厂">
+          <select id="pd-product-factory" v-model="form.factory" class="pd-input pd-select" name="factory">
             <option value="" disabled>请选择工厂</option>
             <option v-for="f in factoryOptions" :key="f" :value="f">{{ f }}</option>
           </select>
         </div>
       </div>
       <div class="pd-form-group">
+        <!-- 子组件自己渲染控件与标签，不走外部 label[for]（无 id 可绑） -->
         <label class="pd-label">所属客户</label>
         <ProductCustomerSelect v-model="form.customerIds" :options="customerOptions" />
       </div>

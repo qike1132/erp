@@ -7,11 +7,12 @@
       </div>
       <div class="form-field">
         <label class="form-label">客户名称</label>
-        <UiSelect v-model="form.customer" :options="customerOptions" />
+        <!-- F4：label 传可访问名（视觉标签是独立 <label>，与控件无 for 关联） -->
+        <UiSelect v-model="form.customer" label="客户名称" :options="customerOptions" />
       </div>
       <div class="form-field">
         <label class="form-label">产品名称</label>
-        <UiInput :model-value="form.productName" disabled />
+        <UiInput :model-value="form.productName" label="产品名称" disabled />
       </div>
       <div class="form-field">
         <label class="form-label">出货数量</label>

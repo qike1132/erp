@@ -11,8 +11,19 @@
       />
     </label>
 
-    <!-- 内容主区（点击跳转订单） -->
-    <div class="nc-item-body" @click="handleItemClick(item)">
+    <!-- 内容主区（点击/键盘跳转订单）
+         2026-12-04 代码审核 F3：原为裸 <div @click>，键盘与读屏完全不可达
+         （全仓 @keydown 仅 26 处 vs @click 数百处）。补 role="button" +
+         tabindex="0" + Enter/Space 键处理；.nc-item-body 的 focus 样式见下。 -->
+    <div
+      class="nc-item-body"
+      role="button"
+      tabindex="0"
+      :aria-label="`查看通知：${item.title}`"
+      @click="handleItemClick(item)"
+      @keydown.enter.prevent="handleItemClick(item)"
+      @keydown.space.prevent="handleItemClick(item)"
+    >
       <!-- 顶部：未读点 + 类型图标 + 标题 + 时间戳 -->
       <header class="nc-item-head">
         <div class="nc-item-head-left">
@@ -172,6 +183,14 @@ function handleItemClick(item: ParsedNotification) {
   gap: 12px;
   min-width: 0;
   cursor: pointer;
+}
+
+/* F3（2026-12-04 审核）：role=button + tabindex=0 的配套焦点可见样式。
+   没有它，键盘用户 Tab 到这一行时看不出焦点在哪。 */
+.nc-item-body:focus-visible {
+  outline: 2px solid var(--color-primary-500, #2563eb);
+  outline-offset: 2px;
+  border-radius: 6px;
 }
 
 /* 顶部：类型徽章 + 标题 + 时间戳 */

@@ -43,6 +43,11 @@ describe('patternRoomStore.prefetch 权限门控', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     sessionStorage.clear()
+    // F6（2026-12-04 审核）：本 store 已从 `defineStore` 改为**模块级单例**——
+    // 缓存不再随 `setActivePinia()` 重建，必须显式 clear()，否则上一个用例的
+    // 新鲜缓存会让本用例「不再发请求」（这就是改造后此处失败的原因）。
+    // 生产语义不变：一个进程一个实例，登出时 auth 也是调 clear()。
+    usePatternRoomStore().clear()
     vi.clearAllMocks()
     mocks.getGroupedListMock.mockResolvedValue(emptyGrouped)
     mocks.listMakersMock.mockResolvedValue({ items: [] })

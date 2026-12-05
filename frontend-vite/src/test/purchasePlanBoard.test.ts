@@ -266,7 +266,11 @@ describe('左列下部：客户 chips + SKU 月度统计（原「月度汇总」
 
   it('点表头上抛排序，点行上抛明细', async () => {
     const w = mountBoard()
-    await w.findAll('.th-sortable')[0]?.trigger('click')
+    // F3（2026-12-04 审核）：排序入口由 `th @click` 改为 th 内的真 button
+    // （th 上的 click 键盘不可达）。点的是按钮，aria-sort 仍留在 th 上。
+    const sortBtn = w.findAll('.th-sortable .th-sort-btn')[0]
+    expect(sortBtn, '表头排序入口必须是 button').toBeTruthy()
+    await sortBtn.trigger('click')
     expect(w.emitted('toggle-sku-sort')).toEqual([['plan']])
     await w.findAll('.sp-sku-table tbody tr')[0]?.trigger('click')
     expect(w.emitted('open-sku-detail')).toHaveLength(1)

@@ -15,14 +15,18 @@ vi.mock('@/api/patternRoom', () => ({
 
 import { patternRoomApi } from '@/api/patternRoom'
 import type { GroupedListResponse } from '@/api/patternRoom'
+import { usePatternRoomStore } from '@/stores/patternRoom'
 import { useCustomerSampling } from '../views/pattern-room/composables/useCustomerSampling'
 
 describe('useCustomerSampling', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    // 每个用例独立 Pinia + 清空 sessionStorage 快照，避免缓存跨用例污染
+    // F6（2026-12-04 审核）：patternRoom 已从 defineStore 改为**模块级单例**，
+    // 缓存不再随 setActivePinia() 重建 —— 必须显式 clear()，否则上一条用例的
+    // 新鲜缓存会让本条「不再发请求」/「不发 error」（这正是改造后此处失败的原因）。
     setActivePinia(createPinia())
     if (typeof sessionStorage !== 'undefined') sessionStorage.clear()
+    usePatternRoomStore().clear()
   })
 
   it('初始状态正确', () => {

@@ -206,8 +206,10 @@ describe('401 刷新单飞与限流窗口（F1-2）', () => {
     expect(onExpired).toHaveBeenCalledTimes(1)   // 结论落到「会话失效」，而不是继续刷
   })
 
-  it('两次 403 只提示一次（isShowing403 去重），且不派发 auth:expired', async () => {
-    // 文件头声称覆盖「403 限流提示」，此前零用例（2026-11-18 评审）。
+  it('同一端点的重复 403 只提示一次，但不同端点各自提示（F7），且不派发 auth:expired', async () => {
+    // 2026-12-04 代码审核 F7：原实现是**全局** 3s 布尔窗口，不同端点的 403
+    // 会被互相吞掉（页面并发拉多个接口时只有第一个提示，其余静默）。
+    // 现按「端点 + 文案」去重：同端点防抖、不同端点各自可见。
     const toastWarning = vi.fn()
     vi.doMock('@/composables/useToast', () => ({ toast: { warning: toastWarning } }))
 
@@ -218,14 +220,15 @@ describe('401 刷新单飞与限流窗口（F1-2）', () => {
     service.defaults.adapter = async (config) => { throw httpError(config, 403) }
 
     try {
-      await expect(mod.post('/a', {})).rejects.toBeTruthy()
-      await expect(mod.post('/b', {})).rejects.toBeTruthy()
+      await expect(mod.post('/a', {})).rejects.toBeTruthy()   // 端点 a 首次 → 提示
+      await expect(mod.post('/a', {})).rejects.toBeTruthy()   // 端点 a 重复 → 抑制
+      await expect(mod.post('/b', {})).rejects.toBeTruthy()   // 端点 b 首次 → 提示
     } finally {
       window.removeEventListener('auth:expired', onExpired)
       vi.doUnmock('@/composables/useToast')
     }
 
-    expect(toastWarning).toHaveBeenCalledTimes(1) // 3s 冷却窗口内只提示一次
+    expect(toastWarning).toHaveBeenCalledTimes(2) // a 一次 + b 一次（a 的第二次被去重）
     expect(onExpired).not.toHaveBeenCalled()      // 403 ≠ 会话失效
   })
 })

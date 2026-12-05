@@ -24,7 +24,20 @@
     <div v-if="products.length > 0" class="mb-4">
       <label class="pd-label mb-2"><FontAwesomeIcon icon="box" class="me-2" aria-hidden="true" />选择源产品</label>
       <div class="copy-bom-product-list">
-        <div v-for="product in products" :key="product.id" class="copy-bom-product-item" :class="{ selected: sourceProductId === product.id }" @click="emit('select-product', product)">
+        <!-- F3（2026-12-04 审核）：可选中项必须是按钮语义（role+tabindex+Enter/Space），
+             选中态用 aria-pressed 表达，而不是只靠 class -->
+        <div
+          v-for="product in products"
+          :key="product.id"
+          class="copy-bom-product-item"
+          :class="{ selected: sourceProductId === product.id }"
+          role="button"
+          tabindex="0"
+          :aria-pressed="sourceProductId === product.id"
+          @click="emit('select-product', product)"
+          @keydown.enter="emit('select-product', product)"
+          @keydown.space.prevent="emit('select-product', product)"
+        >
           <div>
             <div class="product-name">{{ product.name }}</div>
             <div class="product-barcode">{{ product.barcode ? '条码: ' + product.barcode : '' }}</div>
@@ -169,6 +182,8 @@ const emit = defineEmits<{
   transition: border-color 0.2s ease, background 0.2s ease; display: flex; justify-content: space-between; align-items: center;
 }
 .copy-bom-product-item:hover { border-color: var(--color-primary-300); background: var(--color-primary-50); }
+/* F3：可选中项现在可聚焦，补可见焦点环 */
+.copy-bom-product-item:focus-visible { outline: 2px solid var(--color-primary-500); outline-offset: 2px; }
 .copy-bom-product-item.selected { border-color: var(--color-success-500); background: var(--color-success-50); }
 .copy-bom-product-item .product-name { font-weight: 600; color: var(--color-text); }
 .copy-bom-product-item .product-barcode { font-size: var(--fs-caption); color: var(--color-text-secondary); }

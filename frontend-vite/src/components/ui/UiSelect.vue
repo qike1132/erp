@@ -14,7 +14,7 @@
           :display-value="getDisplayValue"
           :placeholder="placeholder"
           :disabled="disabled"
-          :aria-label="label || placeholder"
+          :aria-label="label"
           :aria-required="required || undefined"
           :name="name"
           class="ui-select-input"

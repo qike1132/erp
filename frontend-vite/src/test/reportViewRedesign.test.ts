@@ -281,7 +281,9 @@ describe('ReportFilterBar —— 系统控件与动作', () => {
   it('产品名输入写回 model（受控）', async () => {
     const w = mountFilterBar()
 
-    await w.find('input[aria-label="产品名称 / SKU / 订单号"]').setValue('鲨鱼')
+    // F4（2026-12-04 审核）：UiInput 不再拿 placeholder 当可访问名，
+    // 该输入的可访问名现在是显式 label（placeholder 只作视觉提示）。
+    await w.find('input[aria-label="产品筛选"]').setValue('鲨鱼')
 
     expect((w.props('filters') as { product: string }).product).toBe('鲨鱼')
   })

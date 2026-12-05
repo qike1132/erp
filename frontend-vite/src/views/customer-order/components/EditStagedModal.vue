@@ -6,7 +6,7 @@
     <template v-if="editStagedData">
       <div class="co-form-group">
         <label class="co-label">客户名称</label>
-        <UiSelect v-model="customerModel" style="width: 100%" :options="customerOptions" />
+        <UiSelect v-model="customerModel" label="客户名称" style="width: 100%" :options="customerOptions" />
       </div>
       <div class="co-form-group">
         <label class="co-label">{{ editStagedData.type === 'order' ? '订单时间' : '备货时间' }}</label>
@@ -14,7 +14,7 @@
       </div>
       <div class="co-form-group">
         <label class="co-label">产品名称</label>
-        <UiInput :model-value="editStagedData.productName" disabled />
+        <UiInput :model-value="editStagedData.productName" label="产品名称" disabled />
       </div>
       <div class="co-form-group">
         <label class="co-label" for="es-quantity">{{ editStagedData.type === 'order' ? '订单数量' : '备货数量' }}</label>

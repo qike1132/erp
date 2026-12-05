@@ -74,7 +74,10 @@ if (queryPersister) {
   const [, restorePromise] = persistQueryClient({
     queryClient,
     persister: queryPersister,
-    buster: 'binfa-erp-v24',
+    // 2026-12-04 审核修复（B4/B6/B11）：备份删除响应新增 records_cleaned/warning
+    // 字段，且死信队列端点路径由 /dead-letter/dead-letter/* 收敛为 /dead-letter/*。
+    // 契约变更 ⇒ 必须 bump buster（否则老客户端会带着不匹配的持久化缓存跑）。
+    buster: 'binfa-erp-v25',
     // 24h 上限；sessionStorage 随标签页关闭自动清除
     maxAge: 1000 * 60 * 60 * 24,
     // 实时任务、用户/权限、审计流水不落盘；普通列表/报表继续享受跨刷新 SWR。

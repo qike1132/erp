@@ -12,7 +12,7 @@
         </div>
         <div class="form-field">
           <label class="form-label">客户名称</label>
-          <UiSelect v-model="form.customer" placeholder="请选择客户" :options="customerOptions" />
+          <UiSelect v-model="form.customer" label="客户名称" placeholder="请选择客户" :options="customerOptions" />
           <p v-if="customerOptionsError" class="field-error-text" role="alert">
             客户列表加载失败，下拉可能为空。
             <button type="button" class="so-inline-link" @click="emit('retry-customers')">重试</button>
@@ -43,6 +43,7 @@
         <label class="form-label">批次号</label>
         <UiSelect
           v-model="form.batchNo"
+          label="批次号"
           placeholder="不指定批次（整产品扣减）"
           :options="batchSelectOptions"
         />
