@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import logging
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy import text as sa_text
@@ -240,6 +241,9 @@ async def resync_po_sku_spare(db: AsyncSession, po_ids, spare_rate: float | None
         select(PurchaseOrderSku).where(PurchaseOrderSku.po_id.in_(ids))
     )).scalars().all()
     for row in rows:
-        row.spare_rate = rate
-        row.spare_qty = calc_spare_quantity(row.order_qty, rate)
+        # D4（2026-12-04 审核）：spare_rate / spare_qty 是 Numeric 列，必须赋 Decimal。
+        # 原实现直接赋 float / int，SQLAlchemy 会隐式转换，但类型注解改成 Decimal 后
+        # mypy 立刻暴露；显式转换也让「按 float 计算、按 Decimal 落库」的边界清晰。
+        row.spare_rate = None if rate is None else Decimal(str(rate))
+        row.spare_qty = Decimal(calc_spare_quantity(row.order_qty, rate))
     return len(rows)

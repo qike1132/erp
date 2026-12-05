@@ -123,6 +123,8 @@ async def delete_server_backup(
         if '不存在' not in str(e):
             raise HTTPException(status_code=400, detail=str(e)) from e
         # 文件已不存在（例如被保留策略清理）——幂等处理，继续清理同名记录
+    records_cleaned = True
+    warning = ''
     try:
         from sqlalchemy import delete as _sa_delete
 
@@ -131,12 +133,24 @@ async def delete_server_backup(
         async with db_transaction(db):
             await db.execute(_sa_delete(BackupRecord).where(BackupRecord.filename == safe_name))
     except HTTPException as e:
-        # 记录清理失败不影响「文件删除」的成功语义（改造前只记日志后照样返回成功）；
-        # db_transaction 已把 SQLAlchemyError 收敛成 500，这里降级为日志。
+        # 2026-12-04 代码审核 B4：记录清理失败**不再伪装成完全成功**。
+        # 文件删除仍是成功的（不回滚、不重删），但必须把「记录未清理」这个
+        # 事实带回给调用方 —— 否则备份列表残留幽灵记录，而前端显示删除成功，
+        # 运维既看不到也查不出（与 /backup/records 的 sync_backup_records 对账
+        # 之间会长期不一致）。db_transaction 已把 SQLAlchemyError 收敛成 500。
         if e.status_code < 500:
             raise
-        logger.error(f'清理备份记录 {safe_name} 失败: {e.detail}')
-    return {'success': True, 'deleted': deleted}
+        records_cleaned = False
+        warning = '备份文件已删除，但对应的备份记录未能清理，请稍后重试或执行记录同步'
+        logger.error(
+            '清理备份记录 %s 失败（文件已删、记录残留）: %s', safe_name, e.detail,
+        )
+    return {
+        'success': True,
+        'deleted': deleted,
+        'records_cleaned': records_cleaned,
+        'warning': warning,
+    }
 
 
 # ---------------------------------------------------------------------------

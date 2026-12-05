@@ -23,6 +23,7 @@ from fastapi_app.services.batch_service import (
     parse_excel_file_async,
     read_excel_sheets_async,
 )
+from fastapi_app.shared.dict_field_guard import optional_int, optional_text
 from fastapi_app.shared_models import Product
 
 logger = logging.getLogger(__name__)
@@ -202,11 +203,17 @@ async def _generic_update_staging_entity(
     if not entity:
         raise NotFoundError(f'{entity_label} {entity_id} 不存在')
 
-    if 'customer' in data:
-        entity.customer = data['customer']
-    if 'product_name' in data:
-        entity.product_name = data['product_name']
-        product = await _find_product_by_name_or_barcode(db, data['product_name'])
+    # B7（2026-12-04 审核）：服务层不信调用方 —— 逐字段做类型/长度校验。
+    # 此前是 `entity.x = data['x']` 直赋：超长 → 落库时 500（而非 400），
+    # `int(data['quantity'])` 会把 12.9 静默截成 12。校验失败抛 ValueError，
+    # 端点的 db_transaction 统一转 400。
+    customer = optional_text(data, 'customer', max_length=100)
+    if customer is not None:
+        entity.customer = customer
+    product_name = optional_text(data, 'product_name', max_length=200)
+    if product_name is not None:
+        entity.product_name = product_name
+        product = await _find_product_by_name_or_barcode(db, product_name)
         if product:
             entity.is_validated = True
             entity.product_id = product.id
@@ -214,9 +221,10 @@ async def _generic_update_staging_entity(
         else:
             entity.is_validated = False
             entity.product_id = None
-            entity.validation_error = f'产品"{data["product_name"]}"不存在'
-    if 'quantity' in data:
-        entity.quantity = int(data['quantity'])
+            entity.validation_error = f'产品"{product_name}"不存在'
+    quantity = optional_int(data, 'quantity', minimum=1, maximum=9_999_999)
+    if quantity is not None:
+        entity.quantity = quantity
     if extra_updates:
         # 允许同步/异步两种实现：出货暂存的库存预检需要查产品当前库存
         updates_result = extra_updates(entity, data, db)

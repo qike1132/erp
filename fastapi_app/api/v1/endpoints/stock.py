@@ -33,7 +33,7 @@ from fastapi_app.schemas.stock import (
 )
 from fastapi_app.services import stock_service
 from fastapi_app.services.stock_inventory_service import get_stockout_records
-from fastapi_app.shared.factory_scope import assert_product_factory_scoped
+from fastapi_app.shared.factory_scope import assert_product_factory_scoped, factory_scope_of
 from fastapi_app.shared_models import StockIn, StockOut, User
 
 logger = logging.getLogger(__name__)
@@ -46,10 +46,10 @@ MAX_EXPORT_INVENTORY_ROWS = 10000
 def _factory_scope(user: User) -> str:
     """工厂隔离口径（P0-2）：非超管且绑定工厂时只返回本厂数据，否则空串=不限制。
 
-    与 report.py::_factory_scope、shared/factory_scope 同口径；读端点不得信任
-    前端传入的工厂参数，一律由登录用户决定。
+    2026-12-04 审核 B9：转发 shared.factory_scope.factory_scope_of（单一真相源）；
+    读端点不得信任前端传入的工厂参数，一律由登录用户决定。
     """
-    return user.factory if (user.factory and not user.is_super) else ''
+    return factory_scope_of(user)
 
 
 def _ensure_row_action_permission(user: User, *, is_deduction: bool, action: str) -> None:

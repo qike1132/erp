@@ -177,9 +177,10 @@ async def update_registration(db, reg_id: int, status: str | None = None,
                     raise ValueError("收货数量不能为负数")
                 if new_qty > (item.ordered_quantity or Decimal('0')):
                     raise ValueError("收货数量不能超过采购数量")
-                # 校验用 Decimal（精确比较），落库前转回 float：模型把这两列声明为
-                # Mapped[float]，实际列类型是 Numeric(12,2)，PostgreSQL 入库时按 2 位小数取值
-                item.received_quantity = float(new_qty)
+                # D4（2026-12-04 审核）：列类型是 Numeric(12,2)，注解已改为
+                # Mapped[Decimal] —— 直接赋 Decimal，不再转 float（转 float 会引入
+                # 二进制表示噪声，再靠 float_compare 打补丁）。
+                item.received_quantity = new_qty
             if 'remark' in item_data:
                 item.remark = item_data['remark']
 

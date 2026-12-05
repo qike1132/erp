@@ -40,7 +40,7 @@ async def assert_product_factory_scoped(
     而产品列表页不按厂过滤仍显示这些行，读放行写拦截口径自相矛盾。
     产品不存在时放行（由后续业务逻辑报 404/400）。
     """
-    scoped_factory = user.factory if (user.factory and not user.is_super) else None
+    scoped_factory = factory_scope_of(user) or None
     if not scoped_factory or product_id is None:
         return
     row_factory = (await db.execute(

@@ -114,7 +114,11 @@ def _parse_dead_letter_kwargs(kwargs_raw) -> dict:
         return {}
 
 
-@router.get('/dead-letter', response_model=DeadLetterListResponse, summary='查看死信队列中的失败任务')
+# 2026-12-04 审核 B6：本模块的路由**不再自带 `/dead-letter` 前缀**。
+# 此前模块内写 `/dead-letter`、挂载时又加 `prefix="/dead-letter"`，实际路径变成
+# `/api/v1/dead-letter/dead-letter/*`（已固化进 openapi.json 与测试）。
+# 前缀归属统一由 router.py 的 include_router 决定（与其他模块一致）。
+@router.get('', response_model=DeadLetterListResponse, summary='查看死信队列中的失败任务')
 async def list_dead_letter(
     limit: int = Query(50, ge=1, le=200, description='返回条数'),
     offset: int = Query(0, ge=0, description='偏移量'),
@@ -133,7 +137,7 @@ async def list_dead_letter(
         raise HTTPException(500, detail=settings.sanitize_error(e)) from e
 
 
-@router.post('/dead-letter/{task_id}/retry', response_model=DeadLetterRetryResponse, summary='重试死信队列中的失败任务')
+@router.post('/{task_id}/retry', response_model=DeadLetterRetryResponse, summary='重试死信队列中的失败任务')
 async def retry_dead_letter_task(task_id: str, _user: User = Depends(require_superuser())):
     client = None
     lock = None
@@ -192,7 +196,7 @@ async def retry_dead_letter_task(task_id: str, _user: User = Depends(require_sup
             await _release_retry_lock(client, lock)
 
 
-@router.delete('/dead-letter/{task_id}', response_model=DeadLetterRemoveResponse, summary='从死信队列中移除失败任务')
+@router.delete('/{task_id}', response_model=DeadLetterRemoveResponse, summary='从死信队列中移除失败任务')
 async def remove_dead_letter_task(task_id: str, _user: User = Depends(require_superuser())):
     try:
         _require_redis()
@@ -214,7 +218,7 @@ async def remove_dead_letter_task(task_id: str, _user: User = Depends(require_su
         raise HTTPException(500, detail=settings.sanitize_error(e)) from e
 
 
-@router.get('/dead-letter/stats', response_model=DeadLetterStatsResponse, summary='死信队列统计')
+@router.get('/stats', response_model=DeadLetterStatsResponse, summary='死信队列统计')
 async def dead_letter_stats(_user: User = Depends(require_superuser())):
     try:
         _require_redis()

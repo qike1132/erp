@@ -489,6 +489,29 @@ async def get_record(db: AsyncSession, record_id: int) -> DailyProductionRecord 
     return result.scalar_one_or_none()
 
 
+async def assert_product_exists(db: AsyncSession, product_id: int | None) -> None:
+    """写入前校验 product_id 指向的产品真实存在（D5，2026-12-04 审核）。
+
+    为什么必须先在这里拦：`daily_production_record.product_id` 原先**没有外键**，
+    端点又把请求体里的 product_id 原样落库——任意 product_id（含已删除产品、
+    甚至不存在的 id）都能写进去，报表 LEFT JOIN product 时静默丢行，库存联动
+    也会因为 `get_product_for_update` 返回 None 而**静默跳过**（只留一条 warning）。
+
+    补上 FK 之后（迁移 pg_standalone_129），脏 id 会在 DB 层被拒；但那时抛的是
+    IntegrityError → 500。所以应用层先拦成 400，让调用方拿到可行动的报错。
+
+    `None` 合法：生产记录允许「未匹配到产品档案」（见 _apply_production_stock
+    的注释），此时不产生库存联动。
+    """
+    if product_id is None:
+        return
+    exists = (await db.execute(
+        select(Product.id).where(Product.id == product_id)
+    )).scalar_one_or_none()
+    if exists is None:
+        raise ValueError(f'产品不存在（product_id={product_id}），请刷新产品列表后重试')
+
+
 async def create_record(
     db: AsyncSession,
     *,
@@ -509,6 +532,7 @@ async def create_record(
     """创建生产记录"""
     validate_record_data(department, product_name, quantity, unit_price)
     _validate_custom(is_custom, custom_country)
+    await assert_product_exists(db, product_id)
     prod_date = parse_date_with_fallback(production_date_str)
 
     # 限制不能录入未来日期的数据
@@ -619,6 +643,10 @@ async def update_record(
     # 库存联动基线（2026-10-06 生产即入库）：变更前快照
     old_product_id, old_quantity = record.product_id, record.quantity
     old_department = record.department  # B1-03：改部门进出包装部口径需校验结余
+    # D5（2026-12-04 审核）：换产品时同样要校验目标产品存在（下方 setattr 循环
+    # 会把 product_id 直接写进记录，不校验就是又造一条孤儿行）。
+    if kwargs.get('product_id') is not None:
+        await assert_product_exists(db, kwargs['product_id'])
     if 'customer_id' in kwargs:
         record.customer_id = kwargs['customer_id']
         record.customer_name = await _resolve_customer_name(db, kwargs['customer_id'])

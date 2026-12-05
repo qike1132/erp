@@ -16,6 +16,7 @@ from fastapi_app.core.deps import require_permission
 from fastapi_app.core.limiter import limiter, rate_limit_key
 from fastapi_app.schemas.report import ReportResponse
 from fastapi_app.services import report_service
+from fastapi_app.shared.factory_scope import factory_scope_of
 from fastapi_app.shared.report_export import REPORT_TYPES
 from fastapi_app.shared_models import User
 
@@ -29,8 +30,10 @@ def _factory_scope(user: User) -> str:
     与 get_unified_records（order.py）的强制过滤同口径——报表此前不做隔离，
     厂绑定用户能看到他厂聚合行，但点行内编辑/删除时还原接口按本厂过滤，
     必然还原失败（2026-10-07 贝乐案例）。隔离前移到报表查询本身。
+
+    2026-12-04 审核 B9：转发 shared.factory_scope.factory_scope_of（单一真相源）。
     """
-    return user.factory if (user.factory and not user.is_super) else ''
+    return factory_scope_of(user)
 
 router = APIRouter()
 

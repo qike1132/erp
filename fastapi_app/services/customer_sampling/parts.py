@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import func, or_, select
@@ -188,7 +189,9 @@ async def update_part(
     if contact_phone is not None:
         part.contact_phone = contact_phone
     if unit_price is not None:
-        part.unit_price = unit_price
+        # D4（2026-12-04 审核）：unit_price 是 Numeric(12,2)，注解已是 Mapped[Decimal]，
+        # 必须显式转 Decimal（原直接赋 float，靠 SQLAlchemy 隐式转换）。
+        part.unit_price = Decimal(str(unit_price))
     if delivery_days is not None:
         part.delivery_days = delivery_days
     if remark is not None:

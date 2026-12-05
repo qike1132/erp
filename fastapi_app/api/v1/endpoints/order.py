@@ -34,7 +34,7 @@ from fastapi_app.schemas.order import (
 from fastapi_app.services import order_batch_service, order_crud, order_idempotency, order_service
 from fastapi_app.services.order.unified import get_unified_records
 from fastapi_app.services.order_service import PermissionDeniedError
-from fastapi_app.shared.factory_scope import assert_product_factory_scoped
+from fastapi_app.shared.factory_scope import assert_product_factory_scoped, factory_scope_of
 from fastapi_app.shared_models import Order, OrderItem, Product, User
 from fastapi_app.shared_models.order import VALID_ORDER_STATUSES
 
@@ -51,7 +51,10 @@ async def _assert_order_factory_scoped(db: AsyncSession, order_id: int, user: Us
     自增 order_id 跨厂 PUT/DELETE。与 get_order_by_id 同口径：不匹配一律 404
     （不暴露「该订单存在但不属于你」）。订单不存在时静默放行（由 service 报错）。
     """
-    scoped_factory = user.factory if (user.factory and not user.is_super) else None
+    # 2026-12-04 审核 B9：改用 factory_scope_of 单一真相源。原为逐字拷贝且返回
+    # None，与 shared/factory_scope.py 的 '' 口径靠注释人肉同步；两者在
+    # `if not scoped_factory` 判定下等价，故行为不变。
+    scoped_factory = factory_scope_of(user) or None
     if not scoped_factory:
         return
     factories = (await db.execute(
@@ -265,7 +268,8 @@ async def get_order(
     """
     # 权限隔离：与列表端点（list_orders）同口径 —— 绑定工厂的非超管用户只能看本厂订单。
     # 隔离下推到 service 的 WHERE，查不到即 404，不暴露"该订单存在但不属于你"。
-    scoped_factory = _user.factory if (_user.factory and not _user.is_super) else None
+    # 2026-12-04 审核 B9：走 factory_scope_of 单一真相源。
+    scoped_factory = factory_scope_of(_user) or None
     result = await order_service.get_order_by_id(db, order_id, factory=scoped_factory)
     if not result:
         logger.info("订单详情查询失败：order_id=%s 不存在", order_id)

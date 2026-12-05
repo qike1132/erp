@@ -25,9 +25,11 @@
 request_id/security_headers，与实际执行顺序几乎相反。
 """
 
+import ipaddress
 import logging
 import os
 import re
+import secrets
 import time
 import uuid
 
@@ -232,165 +234,179 @@ def _setup_request_id(app: FastAPI) -> None:
     logger.info("X-Request-ID 链路追踪中间件已启用")
 
 
-def _setup_csrf(app: FastAPI) -> None:
-    # P0-10(a)（2026-10-01 裁决）：此处原有 except ImportError 降级分支经逐字节核查不可达
-    # （try 内只 import ipaddress / secrets，均为标准库；CSRF token 由
-    # secrets.token_urlsafe 生成，本模块从未 import itsdangerous），已删除 try/except 包裹。
-    # 安全降级登记机制（record_degradation / degraded_reasons）本身保留，
-    # /api/health 仍暴露 degraded / security_degraded 标记。
-    import ipaddress
-    import secrets
+_LAN_NETWORKS = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+)
 
-    def _csrf_secure() -> bool:
-        # 运行时判定，而非 import 时固化：测试进程会先设 APP_ENV=test 再 import
-        # main.py，若此处固化则 monkeypatch APP_ENV=production 后 HTTPS 分支仍
-        # 读不到「生产默认 true」，导致 CSRF cookie 的 Secure 属性回归测试假失败。
-        # 语义：显式 CSRF_COOKIE_SECURE 优先，否则生产默认 true、非生产 false。
-        return os.getenv(
-            "CSRF_COOKIE_SECURE",
-            "true" if settings.is_production else "",
-        ).lower() in ("true", "1", "yes")
+_CSRF_EXEMPT_PATHS = frozenset({
+    "/api/v1/auth/login",
+    # web vitals 上报使用 sendBeacon，无法携带自定义 header，豁免 CSRF
+    "/api/v1/monitoring/vitals",
+})
 
-    # 内网 IP 段：CSRF 攻击几乎不可能来自内网，直接豁免
-    _LAN_NETWORKS = (
-        ipaddress.ip_network("10.0.0.0/8"),
-        ipaddress.ip_network("172.16.0.0/12"),
-        ipaddress.ip_network("192.168.0.0/16"),
+_CSRF_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+def _csrf_cookie_secure() -> bool:
+    """CSRF cookie 是否打 ``Secure``。
+
+    运行时判定而非 import 时固化：测试进程会先设 APP_ENV=test 再 import main.py，
+    固化的话 monkeypatch APP_ENV=production 后仍读不到「生产默认 true」。
+    语义：显式 ``CSRF_COOKIE_SECURE`` 优先，否则生产默认 true、非生产 false。
+    """
+    return os.getenv(
+        "CSRF_COOKIE_SECURE",
+        "true" if settings.is_production else "",
+    ).lower() in ("true", "1", "yes")
+
+
+def _is_lan_ip(ip_str: str) -> bool:
+    """是否内网段地址（CSRF 攻击几乎不可能来自内网，开发环境据此豁免）。"""
+    try:
+        ip = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    return any(ip in net for net in _LAN_NETWORKS)
+
+
+def _is_csrf_origin_allowed(origin: str | None, *, is_production: bool) -> bool:
+    """Origin 白名单判定（仅用于 **仅带 Bearer** 的请求）。
+
+    生产：必须与 ``BACKEND_CORS_ORIGINS`` 精确匹配（尾斜杠归一）；
+    开发：内置本地端口集合 + ``DEV_CORS_ORIGINS`` 追加项。
+    """
+    if not origin:
+        return False
+    candidate = origin.rstrip('/')
+    if is_production:
+        return any(candidate == o.rstrip('/') for o in settings.BACKEND_CORS_ORIGINS)
+    dev_origins = {
+        "http://localhost",
+        "http://localhost:3000",
+        "http://localhost:5173",
+        "http://localhost:4173",
+        "http://localhost:8080",
+        "http://127.0.0.1:3000",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:8080",
+    }
+    extra = os.getenv('DEV_CORS_ORIGINS', '')
+    if extra:
+        dev_origins.update(o.strip().rstrip('/') for o in extra.split(',') if o.strip())
+    return candidate in dev_origins
+
+
+def _csrf_double_submit_ok(request: Request) -> bool:
+    """double-submit 判定：cookie 与请求头都存在且等值。"""
+    csrf_cookie = request.cookies.get("fastapi_csrf_token")
+    csrf_header = request.headers.get("X-CSRF-Token")
+    if not csrf_cookie or not csrf_header:
+        return False
+    return secrets.compare_digest(csrf_cookie, csrf_header)
+
+
+def csrf_denial(request: Request) -> Response | None:
+    """CSRF 判定（纯函数）：返回 403 响应表示拒，None 表示放行。
+
+    分支矩阵（B10，2026-12-04 审核：原 ``_setup_csrf`` 162 行 / CC 34）：
+    1. 非生产 + 内网来源 → 豁免（纯内网直连调试场景；生产必须经反代，故不豁免）；
+    2. 豁免路径（登录 / vitals）、非 ``/api/`` 路径、安全方法 → 放行；
+    3. 仅 Bearer（无 cookie）→ 校验 Origin 白名单；
+    4. 无 Bearer → double-submit（cookie + X-CSRF-Token 等值）；
+    5. **两者都有** → 若带会话 cookie（access/refresh）则按 double-submit 收口，
+       否则视为正常 Bearer 客户端（它们每次响应都会拿到 csrf cookie）。
+       缺这条会让「伪造 Bearer 头 + 受害者 cookie」绕过全部校验
+       （2026-10-17 审计 F-BE-CORE-07）。
+    """
+    is_production = settings.is_production
+
+    if not is_production:
+        client_ip = request.client.host if request.client else None
+        if client_ip and _is_lan_ip(client_ip):
+            return None
+
+    path = request.url.path
+    if (
+        path in _CSRF_EXEMPT_PATHS
+        or not path.startswith("/api/")
+        or request.method.upper() in _CSRF_SAFE_METHODS
+    ):
+        return None
+
+    has_bearer = request.headers.get("authorization", "").startswith("Bearer ")
+    # 「是否带 cookie」用**任意** cookie 判据（与改造前逐字一致）：本中间件每次响应都
+    # 下发 fastapi_csrf_token，若只认会话 cookie，带 cookie jar 的 Bearer 客户端会从
+    # 第二个写请求起被一律 403（e2e 写路径用例、contract_snapshot 都会踩到）。
+    has_any_cookie = bool(request.cookies)
+    # 「是否带会话 cookie」只看 access/refresh 两个键：缺这条会让「伪造 Bearer 头 +
+    # 受害者 cookie」绕过全部校验（2026-10-17 审计 F-BE-CORE-07）。
+    has_session_cookie = bool(
+        request.cookies.get("access_token") or request.cookies.get("refresh_token")
     )
 
-    def _is_lan_ip(ip_str: str) -> bool:
-        """判断 IP 是否属于内网段"""
-        try:
-            ip = ipaddress.ip_address(ip_str)
-            return any(ip in net for net in _LAN_NETWORKS)
-        except ValueError:
-            return False
+    if has_bearer and not has_any_cookie:
+        origin = request.headers.get("origin") or request.headers.get("referer")
+        if not _is_csrf_origin_allowed(origin, is_production=is_production):
+            logger.warning("CSRF保护：Bearer Token请求Origin验证失败: %s", origin)
+            return JSONResponse(status_code=403, content={"detail": "跨站请求被拒绝"})
+        return None
 
-    def _is_allowed_origin(origin: str | None) -> bool:
-        """验证请求Origin是否为允许的源（内网环境放行所有内网 origin）"""
-        if not origin:
-            return False
-        is_production = settings.is_production
-        if is_production:
-            allowed = settings.BACKEND_CORS_ORIGINS
-            return any(origin.rstrip('/') == allowed_origin.rstrip('/') for allowed_origin in allowed)
-        else:
-            dev_origins = {
-                "http://localhost",
-                "http://localhost:3000",
-                "http://localhost:5173",
-                "http://localhost:4173",
-                "http://localhost:8080",
-                "http://127.0.0.1:3000",
-                "http://127.0.0.1:5173",
-                "http://127.0.0.1:8080",
-            }
-            extra = os.getenv('DEV_CORS_ORIGINS', '')
-            if extra:
-                dev_origins.update(o.strip() for o in extra.split(',') if o.strip())
-            return origin.rstrip('/') in {o.rstrip('/') for o in dev_origins}
+    if not has_bearer or has_session_cookie:
+        if not _csrf_double_submit_ok(request):
+            return JSONResponse(status_code=403, content={"detail": "CSRF token 验证失败"})
+    return None
+
+
+def _write_csrf_cookie(request: Request, response: Response) -> None:
+    """回写 CSRF cookie。
+
+    仅在请求**未携带**有效 CSRF cookie 时生成新 token：此前每次响应（含 GET）都轮换
+    cookie，浏览器多标签/并发请求下旧 cookie 会被新值覆盖，导致基于 cookie 的校验偶发 403。
+
+    ``Secure`` 必须随**实际请求 scheme** 判定，不能只看全局 is_production：浏览器只对
+    可信来源（https / localhost / 127.0.0.1）接受 Secure cookie，局域网明文 HTTP
+    （如 http://192.168.0.95:3000）会直接丢弃 ⇒ 前端读不到 token ⇒ 所有写请求 403。
+    ``CSRF_COOKIE_SECURE`` 的语义是「https 下是否打 Secure」，不具备「明文 HTTP 强制开启」
+    的能力（对 _is_https 硬门控）——强制开启只会复现上面那次故障。
+    """
+    csrf_token = request.cookies.get("fastapi_csrf_token")
+    if not csrf_token:
+        csrf_token = secrets.token_urlsafe(32)
+
+    is_https = (
+        request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower() == "https"
+    )
+    has_bearer = request.headers.get("authorization", "").startswith("Bearer ")
+    secure = _csrf_cookie_secure() if (is_https and not has_bearer) else False
+    response.set_cookie(
+        key="fastapi_csrf_token",
+        value=csrf_token,
+        max_age=86400,
+        # httponly=False 是 double-submit 的固有设计：前端必须能读它才能回填
+        # X-CSRF-Token；会话凭据本身（access/refresh）始终 httpOnly。
+        httponly=False,
+        samesite="lax",
+        secure=secure,
+        path="/",
+    )
+    if has_bearer:
+        # 只有 Bearer 客户端读不到 cookie，用响应头带回
+        response.headers["X-CSRF-Token"] = csrf_token
+
+
+def _setup_csrf(app: FastAPI) -> None:
+    """注册 CSRF 中间件（判定本身在 :func:`csrf_denial`，可脱离 app 单测）。"""
 
     @app.middleware("http")
     async def conditional_csrf_middleware(request: Request, call_next):
-        # CSRF 内网豁免：仅开发环境保留（纯内网直连调试场景）
-        # 生产环境必须经过 Nginx/Ingress 反代，request.client.host 为真实客户端 IP，
-        # 内网豁免会使所有反代请求绕过 CSRF，导致全局失效。生产环境一律执行 CSRF 校验。
-        _is_production = settings.is_production
-
-        if not _is_production:
-            client_ip = request.client.host if request.client else None
-            if client_ip and _is_lan_ip(client_ip):
-                response = await call_next(request)
-                return response
-
-        is_login_endpoint = request.url.path == "/api/v1/auth/login"
-        # web vitals 上报使用 sendBeacon，无法携带自定义 header，豁免 CSRF
-        is_vitals_endpoint = request.url.path == "/api/v1/monitoring/vitals"
-        # logout 不再豁免：它无鉴权依赖且会删本地 cookie，跨站 POST 能强制登出。
-        # 前端 request.ts 对所有非 GET 请求自动带 X-CSRF-Token，移除豁免不影响登出。
-        is_exempt_endpoint = is_login_endpoint or is_vitals_endpoint
-
-        if not is_exempt_endpoint and request.url.path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS"):
-            auth_header = request.headers.get("authorization", "")
-            _has_bearer = auth_header.startswith("Bearer ")
-            _has_cookie = bool(request.cookies)
-
-            if _has_bearer and not _has_cookie:
-                origin = request.headers.get("origin") or request.headers.get("referer")
-                if not _is_allowed_origin(origin):
-                    logger.warning("CSRF保护：Bearer Token请求Origin验证失败: %s", origin)
-                    return JSONResponse(
-                        status_code=403,
-                        content={"detail": "跨站请求被拒绝"},
-                    )
-            elif not _has_bearer:
-                csrf_cookie = request.cookies.get("fastapi_csrf_token")
-                csrf_header = request.headers.get("X-CSRF-Token")
-                if not csrf_cookie or not csrf_header or not secrets.compare_digest(csrf_cookie, csrf_header):
-                    return JSONResponse(
-                        status_code=403,
-                        content={"detail": "CSRF token 验证失败"},
-                    )
-            else:
-                # 2026-10-17 审计 F-BE-CORE-07：同时带 Bearer 头与 Cookie 的请求
-                # 原先两支都不进（无 else）→ CSRF 与 Origin 双双不校验，而 deps 的
-                # 认证链在 Bearer 解码失败时会静默回落 Cookie —— 攻击者以
-                # credentials:'include' + 伪 Bearer 头即可借受害者 Cookie 认证。
-                # 只按「存在会话 cookie」（access_token/refresh_token，即 deps.py
-                # 回落读取的那两个键）收口；不能按「任意 cookie」判定——本中间件
-                # 每次响应都下发 fastapi_csrf_token，按任意 cookie 判会让带 cookie
-                # jar 的 Bearer 客户端（e2e 写路径用例、contract_snapshot、外部
-                # 集成）从第二个写请求起被一律 403。
-                if request.cookies.get("access_token") or request.cookies.get("refresh_token"):
-                    csrf_cookie = request.cookies.get("fastapi_csrf_token")
-                    csrf_header = request.headers.get("X-CSRF-Token")
-                    if not csrf_cookie or not csrf_header or not secrets.compare_digest(csrf_cookie, csrf_header):
-                        return JSONResponse(
-                            status_code=403,
-                            content={"detail": "CSRF token 验证失败"},
-                        )
-
+        denial = csrf_denial(request)
+        if denial is not None:
+            return denial
         response = await call_next(request)
-
-        # 仅在请求未携带有效 CSRF cookie 时才生成新 token。此前每次响应（含 GET）
-        # 都轮换 cookie，浏览器多标签/并发请求下旧 cookie 会被新值覆盖，导致
-        # 基于 cookie 的 CSRF 校验偶发 403。复用已有 cookie 可避免该竞态。
-        csrf_token = request.cookies.get("fastapi_csrf_token")
-        if not csrf_token:
-            csrf_token = secrets.token_urlsafe(32)
-        # ⚠️ `Secure` 必须随「实际请求 scheme」判定，不能只看全局 is_production：
-        # 浏览器只对**可信来源**（https / localhost / 127.0.0.1）接受 Secure cookie，
-        # 局域网明文 HTTP（如 http://192.168.0.95:3000）会**直接丢弃**该 cookie
-        # ⇒ 前端 document.cookie 读不到 token ⇒ double-submit 永远失败
-        # ⇒ 该 origin 下所有 POST/PUT/DELETE 一律 403「CSRF token 验证失败」。
-        # 同一套判定见 api/v1/endpoints/auth.py::_set_login_cookies（登录 cookie 早已按
-        # scheme 自适应，所以现象是「能登录、但写不了」）。
-        # 注：CSRF_COOKIE_SECURE 的语义是「https 下是否打 Secure」——置 false 可在 HTTPS
-        # 上主动关闭；但**不具备**「在明文 HTTP 上强制开启」的能力（第 193 行对 _is_https
-        # 硬门控）。这是刻意的：Secure cookie 在非可信来源会被浏览器直接丢弃，
-        # 强制开启只会复现本次「读不到 token ⇒ 写请求全 403」的故障。
-        _is_https = (
-            request.url.scheme == "https"
-            or request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower() == "https"
-        )
-        _csrf_samesite = "lax"
-        _has_bearer_resp = request.headers.get("authorization", "").startswith("Bearer ")
-        _csrf_sec = _csrf_secure() if (_is_https and not _has_bearer_resp) else False
-        # L5（2026-10-31 评审）：httponly=False 是 double-submit CSRF 防御的固有设计，
-        # 不是缺陷——前端必须能读 fastapi_csrf_token 才能回填 X-CSRF-Token 头完成
-        # 双重提交校验；会话凭据本身（access_token/refresh_token）始终是 httpOnly。
-        response.set_cookie(
-            key="fastapi_csrf_token",
-            value=csrf_token,
-            max_age=86400,
-            httponly=False,
-            samesite=_csrf_samesite,
-            secure=_csrf_sec,
-            path="/",
-        )
-        if _has_bearer_resp:
-            response.headers["X-CSRF-Token"] = csrf_token
-
+        _write_csrf_cookie(request, response)
         return response
 
     logger.info("CSRF 配置：API 变更请求需验证 CSRF token，Bearer Token 请求验证 Origin")

@@ -212,6 +212,13 @@ class BackupListResponse(BaseModel):
 class BackupDeleteResponse(BaseModel):
     success: bool = True
     deleted: str = ""
+    # 2026-12-04 代码审核 B4：删除备份时「文件删除」与「记录清理」是两件事，
+    # 此前记录清理失败只记日志、响应仍是 success=True 且无任何字段区分，
+    # 结果是备份列表残留幽灵记录而前端显示成功。现显式回传两个结果维度：
+    #   records_cleaned=False 表示记录未清理（需运维手工对账或重试）；
+    #   warning 为可直接展示给运维的原因（不含堆栈）。
+    records_cleaned: bool = True
+    warning: str = ""
 
 
 class IntegrityCheckResponse(BaseModel):
@@ -276,7 +283,18 @@ class BackupValidationRequest(BaseModel):
 
 
 class BackupValidationResponse(BaseModel):
-    """备份验证响应"""
+    """备份验证响应。
+
+    ⚠️ 两个布尔字段语义不同，不要混读（2026-12-04 代码审核 B11）：
+
+    - ``success``：**本次校验请求是否被执行完成**（HTTP 层成功），恒定 true
+      不代表备份可用；
+    - ``valid``：**备份本身的校验结论**，false 即「这份备份不能用于还原」。
+
+    「已加密但未提供密码」「解密失败」属 ``success=True`` + ``valid=False`` +
+    ``error_code`` 非空 —— 流程跑完了，但结论是无法校验/无效。调用方（前端、
+    运维脚本、监控）必须以 ``valid`` 与 ``error_code`` 判定，不得只看 HTTP 200。
+    """
     success: bool = True
     filename: str
     valid: bool
@@ -288,6 +306,10 @@ class BackupValidationResponse(BaseModel):
     total_rows: int | None = None
     created_at: str | None = None
     issues: list[str] = []
+    # 机器可读的失败原因（None = 校验正常完成且无阻塞项）：
+    #   ENCRYPTED_NO_PASSWORD —— 文件加密但既没传密码也没有环境变量密码
+    #   DECRYPTION_FAILED      —— 有密码但解密失败（密码错误 / 文件损坏）
+    error_code: str | None = None
 
 
 class BackupIntegrityCheckResponse(BaseModel):

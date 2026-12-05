@@ -46,6 +46,23 @@ def _default_inventory_balance():
 
 # ==================== 辅助函数 ====================
 
+
+@pytest.fixture(autouse=True)
+def _batch_number_delegates_to_single(monkeypatch):
+    """B5：批量出库改走 ``stock_service.generate_number_batch``（一次预取一段号）。
+
+    本文件的用例原本只 patch ``generate_stockout_number`` 来固定编号。让批量取号
+    逐次调用那个（已被 patch 的）单号函数，可保持每个用例自己的编号序列与断言不变；
+    真实批量取号的「只取一段」语义由 ``test_stockout_number_batch.py`` 覆盖。
+    """
+    from fastapi_app.services import stock_service
+
+    async def _delegate(prefix, model, field, db, *, count):
+        return [await stock_service.generate_stockout_number(db) for _ in range(count)]
+
+    monkeypatch.setattr(stock_service, 'generate_number_batch', _delegate)
+
+
 def _make_product(product_id=1, name="产品A", current_stock=100):
     """构造 mock Product 对象"""
     product = MagicMock()

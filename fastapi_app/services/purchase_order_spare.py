@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
+from decimal import Decimal
 
 from sqlalchemy import or_, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -139,7 +140,7 @@ def _match_part_items(items, keys) -> list:
     return [it for it in items if _item_key(it) in keys] if keys else []
 
 
-def _rates_max(rows, order_rate: float | None) -> float:
+def _rates_max(rows, order_rate: float | Decimal | None) -> float:
     """一组明细行的损耗率最大值。
 
     行为空 → 0.0；行率为 NULL → 回退 ``order_rate``，仍为 NULL 者不参与 max；
@@ -155,7 +156,7 @@ def _rates_max(rows, order_rate: float | None) -> float:
 
 
 def _effective_rate(
-    items, keys, order_rate: float | None,
+    items, keys, order_rate: float | Decimal | None,
 ) -> tuple[float, str | None]:
     """该 SKU 的部位生效率；未匹配到部位行时降级为「该单全部明细的 max」。
 
@@ -206,7 +207,10 @@ async def recompute_po_spare_from_item_rates(db: AsyncSession, po_ids) -> int:
 
     if not await po_sku_available(db):
         for order in orders:
-            order.spare_quantity = calc_spare_quantity(order.product_quantity, order.spare_rate)
+            # D4（2026-12-04 审核）：spare_quantity 是 Numeric 列，必须赋 Decimal
+            order.spare_quantity = Decimal(
+                calc_spare_quantity(order.product_quantity, order.spare_rate)
+            )
         return len(orders)
 
     items_by_po: dict[int, list] = defaultdict(list)
@@ -229,7 +233,9 @@ async def recompute_po_spare_from_item_rates(db: AsyncSession, po_ids) -> int:
         skus = skus_by_po.get(order.id) or []
         if not skus:
             # 无逐 SKU 快照：保持既有订单级口径（零回归；L2 不属降级噪声源，不打告警）
-            order.spare_quantity = calc_spare_quantity(order.product_quantity, order.spare_rate)
+            order.spare_quantity = Decimal(
+                calc_spare_quantity(order.product_quantity, order.spare_rate)
+            )
             continue
         items = items_by_po.get(order.id) or []
         total = 0
@@ -242,10 +248,11 @@ async def recompute_po_spare_from_item_rates(db: AsyncSession, po_ids) -> int:
             if reason is not None:
                 # 产品无法解析 / BOM 匹配为空（L3）：本 SKU 降级为该单明细 max，留痕
                 degraded.append((sku.product_name or sku.product_barcode or '未知SKU', reason))
-            sku.spare_rate = rate
-            sku.spare_qty = calc_spare_quantity(sku.order_qty, rate)
+            # D4：Numeric 列必须赋 Decimal（原为 float/int 隐式转换）
+            sku.spare_rate = None if rate is None else Decimal(str(rate))
+            sku.spare_qty = Decimal(calc_spare_quantity(sku.order_qty, rate))
             total += int(sku.spare_qty or 0)
-        order.spare_quantity = total
+        order.spare_quantity = Decimal(total)
     if degraded:
         # 汇总一次（非逐 SKU）：保存路径会去抖重入，逐条会变噪声
         unique = list(dict.fromkeys(degraded))

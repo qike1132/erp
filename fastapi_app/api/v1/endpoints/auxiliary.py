@@ -21,13 +21,17 @@ from fastapi_app.services.auxiliary_service import (
     get_product_by_id,
     get_stockin_by_id,
 )
-from fastapi_app.shared.factory_scope import assert_product_factory_scoped
+from fastapi_app.shared.factory_scope import assert_product_factory_scoped, factory_scope_of
 from fastapi_app.shared_models import Customer, StockIn, StockOut, User
 
 
 def _factory_scope(user: User) -> str:
-    """工厂隔离口径（P0-2）：非超管且绑定工厂时只返回本厂数据，否则空串=不限制。"""
-    return user.factory if (user.factory and not user.is_super) else ''
+    """工厂隔离口径（P0-2）：非超管且绑定工厂时只返回本厂数据，否则空串=不限制。
+
+    2026-12-04 审核 B9：转发 shared.factory_scope.factory_scope_of（单一真相源），
+    不再持有逐字拷贝。
+    """
+    return factory_scope_of(user)
 
 
 class CacheClearResponse(BaseModel):

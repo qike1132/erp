@@ -283,6 +283,9 @@ api_router.include_router(
 )
 
 # 死信队列路由 - 前缀 /api/v1/dead-letter
+# 2026-12-04 审核 B6：模块内路由此前自带 /dead-letter，与本层 prefix 叠加成
+# /api/v1/dead-letter/dead-letter/*（已固化进 openapi.json 与测试）。现已收敛：
+# 前缀只在本层声明，模块内路由为 ''、/{task_id}、/stats。
 api_router.include_router(
     dead_letter_router,
     prefix="/dead-letter",

@@ -67,6 +67,11 @@ NAV_SEED: list[dict] = [
     {'code': 'outsource_view', 'name': '湖北外发（查看）', 'icon': None, 'url': None, 'section': 'core', 'section_name': '核心业务', 'sort_order': 0, 'is_nav': False},
     {'code': 'outsource_ship', 'name': '湖北外发（发货）', 'icon': None, 'url': None, 'section': 'core', 'section_name': '核心业务', 'sort_order': 0, 'is_nav': False},
     {'code': 'outsource_receive', 'name': '湖北外发（收货）', 'icon': None, 'url': None, 'section': 'core', 'section_name': '核心业务', 'sort_order': 0, 'is_nav': False},
+    # 成品库存备注写权限（2026-12-04 代码审核 B1）：原先写端点复用读端点权限码，
+    # 导致持只读导航码（stock_view / finished_stock_view）者也能改备注。拆成独立
+    # 顶层码后必须显式勾选。与 outsource_* 同策略：顶层行 + 不挂 manage 之下，
+    # 避免旧过宽授权自动继承回来。
+    {'code': 'finished_stock_remark_manage', 'name': '维护成品库存备注', 'icon': None, 'url': None, 'section': 'core', 'section_name': '核心业务', 'sort_order': 9, 'is_nav': False},
 ]
 
 _SEED_FIELDS = ('name', 'icon', 'url', 'section', 'section_name', 'sort_order', 'is_nav')

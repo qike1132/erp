@@ -21,12 +21,17 @@ class _LRUSet:
 
     多 worker 间不共享，仅作为 Redis 故障时的降级方案。
     使用 threading.Lock 保护 OrderedDict 操作，确保多线程安全。
+
+    ``evictions``：累计被逐出的条目数。**逐出即代表撤销信息丢失**（该 jti 在
+    Redis 不可用时会被判为「未撤销」），因此非零值本身就是一条告警信号
+    —— 2026-12-04 代码审核 B12 加，配合容量上调一起暴露风险。
     """
 
     def __init__(self, maxsize: int = 1000):
         self._maxsize = maxsize
         self._data: OrderedDict[str, None] = OrderedDict()
         self._lock = threading.Lock()
+        self.evictions = 0
 
     def add(self, key: str) -> None:
         with self._lock:
@@ -34,6 +39,7 @@ class _LRUSet:
             self._data.move_to_end(key)
             if len(self._data) > self._maxsize:
                 self._data.popitem(last=False)
+                self.evictions += 1
 
     def contains(self, key: str) -> bool:
         with self._lock:
@@ -47,7 +53,14 @@ class _LRUSet:
             self._data.clear()
 
 
-_LOCAL_REVOKED_JTIS = _LRUSet(maxsize=1000)
+# 2026-12-04 代码审核 B12：容量从 1000 提到 10000。
+#
+# 这个 LRU 是 Redis 故障期**唯一的**撤销依据（fail-closed 路径在此查询）。原容量
+# 1000 在「批量登出 / 全员改密」场景下会被瞬间打满 —— bump_token_version 会一次性
+# 吊销大量 token，被逐出的最早 jti 在 Redis 仍不可用时会被判定为「未撤销」，
+# 即已登出的 token 重新生效。10000 按「并发会话数上限」估算（内网 ERP 量级），
+# 且每个条目只是一个 32 字符 hex，内存开销可忽略。
+_LOCAL_REVOKED_JTIS = _LRUSet(maxsize=10000)
 
 # 撤销广播频道：Redis 正常时各 worker 通过它同步本地 LRU，避免登出后其他 worker 放行
 _REVOCATION_CHANNEL = "token_revoked"
@@ -76,7 +89,18 @@ async def revoke_token(jti: str, exp: int) -> None:
     if remaining <= 0:
         return
     # 始终写入本地 LRU 缓存（无论 Redis 是否可用），作为后续 Redis 故障时的降级依据
+    _evictions_before = _LOCAL_REVOKED_JTIS.evictions
     _LOCAL_REVOKED_JTIS.add(jti)
+    if _LOCAL_REVOKED_JTIS.evictions > _evictions_before:
+        # B12：容量被打满意味着最早的撤销记录已丢失。Redis 若同时不可用，
+        # 这些 jti 会被判为「未撤销」→ 已登出 token 重新生效。
+        # 只在首次/每 N 次逐出时告警，避免批量登出时刷屏。
+        if _LOCAL_REVOKED_JTIS.evictions == 1 or _LOCAL_REVOKED_JTIS.evictions % 1000 == 0:
+            logger.warning(
+                "本地 token 撤销缓存已满并发生逐出（累计 %d 次，容量 %d）："
+                "Redis 不可用期间，被逐出的 jti 对应的已登出 token 可能被放行",
+                _LOCAL_REVOKED_JTIS.evictions, _LOCAL_REVOKED_JTIS._maxsize,
+            )
     try:
         from fastapi_app.core.redis_wrapper import get_client, note_command_success
 

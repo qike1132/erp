@@ -43,6 +43,7 @@ from fastapi_app.services.dashboard_service import (
     fetch_nav_sections,
     fetch_system_status,
 )
+from fastapi_app.shared.factory_scope import factory_scope_of
 from fastapi_app.shared_models import User
 
 logger = logging.getLogger(__name__)
@@ -53,11 +54,11 @@ router = APIRouter()
 def _dashboard_factory_scope(user: User) -> str:
     """工厂隔离口径：非超管且绑定工厂时只看本厂（product.factory）。
 
-    与 report.py 的 _factory_scope 同口径逐字一致（AUD-04，2026-10-24 审计：
-    客户金额明细从「登录即可读两厂」收敛到报表权限 + 工厂隔离）。放在本文件
-    而非 import report 的私有函数——端点间不互引私有实现。
+    AUD-04（2026-10-24 审计）：客户金额明细从「登录即可读两厂」收敛到报表权限 +
+    工厂隔离。2026-12-04 审核 B9：转发 shared.factory_scope.factory_scope_of
+    这一单一真相源，不再持有逐字拷贝（原先与 report.py 靠注释人肉同步）。
     """
-    return user.factory if (user.factory and not user.is_super) else ''
+    return factory_scope_of(user)
 
 
 @router.get("/stats", response_model=DashboardResponse)

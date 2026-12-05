@@ -140,8 +140,12 @@ async def export_finished_stock(
 async def upsert_remark(
     data: FinishedStockRemarkUpdate = Body(...),
     db: AsyncSession = Depends(get_async_db),
-    # 备注是页面维护动作，与 /finished-stock 读同权限（含本页导航码）
-    user: User = Depends(require_any_permission('stockin_manage', 'stock_view', 'finished_stock_view')),
+    # 2026-12-04 审核 B1：写端点不能复用读权限码。此前与上方 /summary 同用
+    # stock_view / finished_stock_view（seed_nav.py 里的**只读导航码**），
+    # 结果是持只读权限者可改备注——读写共用一套码即无法区分。
+    # 现拆出 finished_stock_remark_manage（顶层码，需在 /user 显式勾选），
+    # stockin_manage（「备货管理(全部)」）语义上本就包含成品库存维护，保留。
+    user: User = Depends(require_any_permission('stockin_manage', 'finished_stock_remark_manage')),
 ) -> FinishedStockRemarkResponse:
     """页面级备注 UPSERT：键 (客户,产品,批次) 一行一条；内容清空即删除。"""
     # product_id 由请求体提供：他厂产品的备注读写一律 404（与读端点同口径，

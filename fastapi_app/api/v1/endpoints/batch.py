@@ -175,9 +175,11 @@ async def batch_import_stockins(
         BatchImportResult: 包含导入结果、消息和条数的响应。
     """
     # 工厂闸门（审查 H1，P0-2 补漏）：厂绑定用户经 Excel 导入写他厂产品
-    # 的库存此前零校验（单行/aux 批量端点均已闸，导入链漏网）。scoped 为
-    # 空表示超管/未绑定厂，服务层全部放行。
-    scoped_factory = current_user.factory if (current_user.factory and not current_user.is_super) else None
+    # 的库存此前零校验（单行/aux 批量端点均已闸，导入链漏网）。空串表示超管/
+    # 未绑定厂，服务层全部放行。
+    # 2026-12-04 审核 B9：改用 factory_scope_of 单一真相源（原为逐字拷贝，
+    # 且返回 None 而非 ''，与 shared/factory_scope.py 的口径靠注释人肉同步）。
+    scoped_factory = factory_scope_of(current_user) or None
     # 提交边界（2026-11-17 上线前审计 V-A）：**在 handler 内显式提交** —— 依赖收尾的
     # commit 在响应发出之后才跑，失败时客户端已拿到 200（logs 实测 15 次「响应已发送
     # 但数据未落库」）。指纹登记行与导入行同处这一事务，提交失败即 5xx。
@@ -204,8 +206,8 @@ async def batch_import_stockouts(
     Returns:
         BatchImportResult: 包含导入结果、消息和条数的响应。
     """
-    # 工厂闸门（审查 H1）：与 /import-stockins 同口径
-    scoped_factory = current_user.factory if (current_user.factory and not current_user.is_super) else None
+    # 工厂闸门（审查 H1）：与 /import-stockins 同口径（B9：走单一真相源）
+    scoped_factory = factory_scope_of(current_user) or None
     # 提交边界（2026-11-17 上线前审计 V-A）：**在 handler 内显式提交** —— 依赖收尾的
     # commit 在响应发出之后才跑，失败时客户端已拿到 200（logs 实测 15 次「响应已发送
     # 但数据未落库」）。指纹登记行与导入行同处这一事务，提交失败即 5xx。
@@ -291,8 +293,8 @@ async def batch_import_comprehensive(
         ComprehensiveImportResult: 包含各类型导入数量和错误列表的响应。
     """
     # 工厂闸门（审查 H1）：透传给订单/备货/出货三个 Sheet（产品 Sheet 自身带「工厂」列，
-    # 不属跨厂写单据，语义待业务确认）
-    scoped_factory = current_user.factory if (current_user.factory and not current_user.is_super) else None
+    # 不属跨厂写单据，语义待业务确认）。B9：走单一真相源。
+    scoped_factory = factory_scope_of(current_user) or None
     # 提交边界（2026-11-17 上线前审计 V-A）：**在 handler 内显式提交** —— 依赖收尾的
     # commit 在响应发出之后才跑，失败时客户端已拿到 200（logs 实测 15 次「响应已发送
     # 但数据未落库」）。指纹登记行与导入行同处这一事务，提交失败即 5xx。

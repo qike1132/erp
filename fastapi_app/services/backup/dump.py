@@ -23,6 +23,39 @@ from .snapshot import get_pg_version
 
 logger = logging.getLogger(__name__)
 
+
+def assert_safe_pg_identifier(value: str, *, kind: str) -> str:
+    """校验将被内插进 SQL / psql -c 的 PostgreSQL 标识符（库名、角色名）。
+
+    为什么需要它（2026-12-04 代码审核 B3）：`_rebuild_database_with_admin` 用
+    f-string 拼 `DROP/CREATE DATABASE "..."` 并经 **超级用户** psql 执行，而白名单
+    校验原先只写在 `_resolve_db_env` 里——安全属性依赖「调用方记得先调那个函数」，
+    任何新增调用方绕过它即等于超级用户 SQL 注入。
+
+    现在校验下沉到**使用点**：凡是把值拼进 SQL 的函数，入口自己先过这一关。
+
+    规则：合法 Python 标识符（字母/下划线开头，仅字母数字下划线）。这已覆盖
+    PostgreSQL 非引用标识符的子集，且天然排除引号、分号、反斜杠、空格。
+
+    Args:
+        value: 待校验的标识符。
+        kind: 用于错误信息的中文类别名（如「数据库名」「数据库角色」）。
+
+    Returns:
+        原值（便于链式使用）。
+
+    Raises:
+        ValueError: 不是合法标识符。
+    """
+    if (
+        not value
+        or not value.isidentifier()
+        or not all(c.isalnum() or c == '_' for c in value)
+        or value[0].isdigit()
+    ):
+        raise ValueError(f'Invalid {kind}: {value!r}')
+    return value
+
 # 2026-10-17 审计 P2-15：pg_dump 线程此前无超时看门狗，DB 端卡住/管道阻塞时
 # 会永久占住一个连接与线程。
 # 2026-10-18 OCR 评审：外层 create_full_backup 还有 asyncio.wait_for 总超时
@@ -74,8 +107,7 @@ async def run_pg_dump(output_path: Path, snapshot_id: str | None = None) -> dict
     db_port = os.getenv('DB_PORT', '5432')
     db_user = os.getenv('DB_USER', 'erp_app')
     db_name = os.getenv('DB_NAME', 'erp_system')
-    if not db_name.isidentifier() or not all(c.isalnum() or c == '_' for c in db_name) or db_name[0].isdigit():
-        raise ValueError(f'Invalid database name: {db_name!r}')
+    assert_safe_pg_identifier(db_name, kind='数据库名')
     db_password = os.getenv('DB_PASSWORD', '')
     env = os.environ.copy()
     env['PGPASSWORD'] = db_password
@@ -275,7 +307,13 @@ async def _rebuild_database_with_admin(
     关键安全属性：**DROP 之前必须先确认执行者具备建库权**。否则 DROP 成功而 CREATE 失败时，
     库会停在「已删未建」——这正是新机恢复丢库的直接原因（应用角色无 CREATEDB 而重建用它）。
     预检失败一律返回错误且**不删除**任何数据库。
+
+    安全属性之二（2026-12-04 审核 B3）：db_name / db_user 会内插进 `psql -c` 的
+    DROP/CREATE DATABASE 语句，且以**超级用户**执行。校验必须在本函数入口完成，
+    不能只依赖调用方先过 `_resolve_db_env`——否则任何新调用方绕过它即等于 SQL 注入。
     """
+    assert_safe_pg_identifier(db_name, kind='数据库名')
+    assert_safe_pg_identifier(db_user, kind='数据库角色')
     cap_err_msg = await _admin_can_create_database(
         db_host=db_host, db_port=db_port, admin_user=admin_user, admin_env=admin_env,
     )
@@ -400,13 +438,10 @@ def _resolve_db_env() -> dict:
     db_port = os.getenv('DB_PORT', '5432')
     db_user = os.getenv('DB_USER', 'erp_app')
     db_name = os.getenv('DB_NAME', 'erp_system')
-    if not db_name.isidentifier() or not all(c.isalnum() or c == '_' for c in db_name) or db_name[0].isdigit():
-        raise ValueError(f'Invalid database name: {db_name!r}')
+    assert_safe_pg_identifier(db_name, kind='数据库名')
     # L-15（2026-11-21 审计）：db_user 会内插进 CREATE DATABASE ... OWNER "{db_user}"，
-    # 与 db_name 同款 isidentifier 白名单——角色名含引号/特殊字符时防注入
-    # （db_name 此前已加，db_user 漏了）。
-    if not db_user.isidentifier() or not all(c.isalnum() or c == '_' for c in db_user) or db_user[0].isdigit():
-        raise ValueError(f'Invalid database user: {db_user!r}')
+    # 与 db_name 同款白名单——角色名含引号/特殊字符时防注入。
+    assert_safe_pg_identifier(db_user, kind='数据库角色')
     db_password = os.getenv('DB_PASSWORD', '')
     env = os.environ.copy()
     env['PGPASSWORD'] = db_password

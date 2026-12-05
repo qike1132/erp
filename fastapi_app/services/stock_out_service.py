@@ -79,15 +79,50 @@ async def _assert_inventory_balance(
         )
 
 
+class StockoutNumberAllocator:
+    """批量出库的编号发放器：一次预取一段号，避免逐条「SELECT MAX + UPSERT」。
+
+    B5（2026-12-04 审核）：批量出库此前每条都走 `generate_stockout_number`，
+    即每行 2 次往返（`read_period_max` 的 SELECT + `numbering_counter` 的 UPSERT）。
+    N 行 = 2N 次往返；`order/deduction.py` 的抵扣循环同款。
+
+    这里复用既有的 `generate_number_batch`（内部走
+    `allocate_sequence_range` 的**单语句原子递增**，重号保护不变），按需分发：
+    号用尽再取下一段，段大小取 `max(chunk, 1)`。
+
+    安全性：业务事务回滚只产生**跳号**，不回收序号 —— 与单号版既有语义一致
+    （见 `numbering_sequence.allocate_sequence_range` 的 docstring）。
+    """
+
+    def __init__(self, db: AsyncSession, chunk: int = 32):
+        self._db = db
+        self._chunk = max(int(chunk), 1)
+        self._buffer: list[str] = []
+        self.fetched_batches = 0  # 供测试断言「只取了一段，而不是每行一段」
+
+    async def next(self) -> str:
+        if not self._buffer:
+            # 经 `stock_service` 命名空间解析：与本模块其它 *_core 引用口径一致，
+            # 测试可 patch `fastapi_app.services.stock_service.generate_number_batch`
+            self._buffer = await stock_service.generate_number_batch(
+                'SO', StockOut, 'stockout_no', self._db, count=self._chunk,
+            )
+            self.fetched_batches += 1
+        return self._buffer.pop(0)
+
+
 async def _allocate_stockouts_fifo(
     db: AsyncSession, *, product_id: int, customer: str, note: str,
     stockout_date: datetime, quantity: int, orders: list,
     batch_no: str | None, flush: bool,
+    number_allocator: StockoutNumberAllocator | None = None,
 ) -> list[StockOut]:
     """按 FIFO 把出货数量分摊到订单行并创建 StockOut（单条/批量唯一实现）。
 
     `flush=False` 供单条路径：它需要在库存扣减之后再 flush，保持「先 UPDATE
     product、再 INSERT stock_out」的既有顺序；批量路径传 True。
+
+    `number_allocator` 仅批量路径传：共用一段预取号，避免逐条取号往返（B5）。
     """
     remaining_qty = quantity
     created_stockouts: list[StockOut] = []
@@ -97,8 +132,12 @@ async def _allocate_stockouts_fifo(
         if order_detail['available'] <= 0:
             continue
         ship_qty = min(remaining_qty, order_detail['available'])
+        stockout_no = (
+            await number_allocator.next() if number_allocator is not None
+            else await stock_service.generate_stockout_number(db)
+        )
         stockout = StockOut(
-            stockout_no=await stock_service.generate_stockout_number(db),
+            stockout_no=stockout_no,
             product_id=product_id, quantity=ship_qty, stockout_date=stockout_date,
             customer=customer, order_id=order_detail['order_id'], note=note,
             batch_no=batch_no or None,
@@ -479,21 +518,30 @@ def _resolve_stockout_datetime(date_str: str) -> datetime:
 
 async def _create_stockout_records(db: AsyncSession, product_id: int, customer: str,
                                    note: str, stockout_date: datetime, quantity: int,
-                                   orders: list, batch_no: str | None = None) -> list[StockOut]:
+                                   orders: list, batch_no: str | None = None,
+                                   number_allocator: StockoutNumberAllocator | None = None) -> list[StockOut]:
     """按 FIFO 分配订单，创建出库记录（兼容入口，委托共享核心）。
 
     batch_no 非空时写到该次产生的**每一张** stock_out（FIFO 拆多行时全写）——
     语义 = 这批货都出自该批次，供成品库存批次级扣减聚合。
+
+    number_allocator：批量路径传入共享的预取号发放器（B5）。
     """
     return await _allocate_stockouts_fifo(
         db, product_id=product_id, customer=customer, note=note,
         stockout_date=stockout_date, quantity=quantity, orders=orders,
-        batch_no=batch_no, flush=True,
+        batch_no=batch_no, flush=True, number_allocator=number_allocator,
     )
 
 
-async def _process_single_stockout(db: AsyncSession, item: dict, operator_id: int | None = None) -> dict:
-    """处理单条出库记录的创建（含库存校验、订单分配、库存扣减）"""
+async def _process_single_stockout(
+    db: AsyncSession, item: dict, operator_id: int | None = None, *,
+    number_allocator: StockoutNumberAllocator | None = None,
+) -> dict:
+    """处理单条出库记录的创建（含库存校验、订单分配、库存扣减）。
+
+    number_allocator：批量路径传入共享发放器，避免每条各取一次号（B5）。
+    """
     product_id = item.get('product_id')
     customer = str(item.get('customer', '')).strip()
     quantity = int(item.get('quantity', 0))
@@ -553,7 +601,11 @@ async def _process_single_stockout(db: AsyncSession, item: dict, operator_id: in
         except ValueError as stock_denied:
             # 与历史「库存不足，当前库存: X」同形态返回，避免前端单条错误解析变化
             return {'success': False, 'error': str(stock_denied), 'id': item_id}
-        created_stockouts = await _create_stockout_records(db, product_id, customer, note, resolved_stockout_date, quantity, shipment_info['orders'], batch_no=batch_no or None)
+        created_stockouts = await _create_stockout_records(
+            db, product_id, customer, note, resolved_stockout_date, quantity,
+            shipment_info['orders'], batch_no=batch_no or None,
+            number_allocator=number_allocator,
+        )
         _log_stockout_change(
             db, product_id=product_id, quantity=quantity,
             created_stockouts=created_stockouts, updated=updated,
@@ -583,14 +635,23 @@ async def _process_single_stockout(db: AsyncSession, item: dict, operator_id: in
 
 
 async def batch_create_stockouts(db: AsyncSession, stockouts_data: list, operator_id: int | None = None) -> dict:
-    """批量创建出库记录（自包含，不调用 create_stockout_core，无嵌套事务）"""
+    """批量创建出库记录（自包含，不调用 create_stockout_core，无嵌套事务）。
+
+    B5（2026-12-04 审核）：批量路径共用**一个**编号发放器，按段预取。
+    此前每条各调一次 ``generate_stockout_number``（每行 2 次往返，N 行 = 2N），
+    现在 N 行只需 ``ceil(N/段大小)`` 段（默认段 32，即 N≤32 时 1 段 = 2 次往返）。
+    """
     validated, errors_map = _validate_stockout_batch(stockouts_data)
     results: list[dict[str, Any] | None] = [None] * len(stockouts_data)
+    # 段大小按批大小取：小批量不必一次预留 32 个（跳号代价随日积月累可见）
+    number_allocator = StockoutNumberAllocator(db, chunk=max(len(validated), 1)) if validated else None
     for idx, err in errors_map.items():
         results[idx] = {'success': False, 'error': err, 'id': stockouts_data[idx].get('id', '未知')}
     created_for_status: list = []
     for orig_idx, item in validated:
-        result = await _process_single_stockout(db, item, operator_id=operator_id)
+        result = await _process_single_stockout(
+            db, item, operator_id=operator_id, number_allocator=number_allocator,
+        )
         created_for_status.extend(result.pop('_created_stockouts', []))
         results[orig_idx] = result
     # 与单条出库路径一致：批量写库后统一重算受影响订单状态，避免订单停在「待备货」。

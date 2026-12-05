@@ -13,7 +13,8 @@ from fastapi_app.main import app
 from fastapi_app.shared_models import User
 
 pytestmark = [pytest.mark.asyncio]
-PREFIX = "/api/v1/dead-letter/dead-letter"
+# 2026-12-04 审核 B6：路由前缀收敛后不再是 /dead-letter/dead-letter（模块内重复前缀已去掉）
+PREFIX = "/api/v1/dead-letter"
 
 
 def _entry(task_id: str = "dead-1") -> str:

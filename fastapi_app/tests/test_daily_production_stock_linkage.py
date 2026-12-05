@@ -20,6 +20,25 @@ from fastapi_app.services.daily_production_service import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _stub_product_existence_check():
+    """本文件测的是「生产记录 ↔ 库存联动」，不是 product_id 存在性校验。
+
+    D5（2026-12-04 审核）给 create_record / update_record 加了
+    `assert_product_exists`，它会额外发一次 `SELECT product.id`；而本文件用
+    AsyncMock 固定了 `db.execute` 的返回值（用于模拟 get_record/取产品等），
+    多出来的这次查询会拿到同一个假结果 → 被误判为「产品不存在」。
+
+    该校验自身的行为由 `test_dpr_product_fk_guard.py` 覆盖（含 DB 级外键），
+    这里显式 stub 掉，避免用「改假数据迁就实现」的方式掩盖真实行为。
+    """
+    with patch(
+        'fastapi_app.services.daily_production_service.assert_product_exists',
+        new_callable=AsyncMock,
+    ):
+        yield
+
+
 def _record(rid=7, department='filling', product_id=11, quantity=100):
     record = MagicMock()
     record.id = rid

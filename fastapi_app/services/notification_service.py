@@ -455,15 +455,28 @@ async def dispatch_factory_notifications(
     notifications: list[Notification] = []
     factory_user_counts: dict[str, int] = {}
 
+    # B13（2026-12-04 审核）：一次查出所有厂的启用用户，再按厂分桶。
+    # 此前是「每个厂一条 SELECT」（注释虽写 batch-loop，实为 N 次往返）。
+    target_factories = [
+        f for f in factory_skus
+        if not (skip_factory and f == skip_factory)
+    ]
+    users_by_factory: dict[str, list[int]] = {}
+    if target_factories:
+        rows = (await session.execute(
+            select(User.id, User.factory).where(
+                User.factory.in_(target_factories), User.status.is_(True),
+            )
+        )).all()
+        for uid, fac in rows:
+            users_by_factory.setdefault(fac, []).append(uid)
+
     for factory, sku_list in factory_skus.items():
         if skip_factory and factory == skip_factory:
             # 被跳过的工厂记 0 人，保证 AuditLog 汇总不会 KeyError
             factory_user_counts[factory] = 0
             continue
-        result = await session.execute(  # batch-loop: 有意逐行处理,非 N+1
-            select(User.id).where(User.factory == factory, User.status.is_(True))
-        )
-        user_ids = [row[0] for row in result.all()]
+        user_ids = users_by_factory.get(factory, [])
         factory_user_counts[factory] = len(user_ids)
 
         if not user_ids:

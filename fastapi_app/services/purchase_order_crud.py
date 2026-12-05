@@ -224,7 +224,9 @@ def _apply_order_field_updates(order: PurchaseOrder, data: dict) -> None:
             order.status = status_value
 
 
-def _recalc_item_total_price(item: PurchaseOrderItem, order_spare_rate: float | None) -> None:
+def _recalc_item_total_price(
+    item: PurchaseOrderItem, order_spare_rate: float | Decimal | None,
+) -> None:
     """按当前（数量, 损耗率）重算该行金额。
 
     计价数量 = 落库数量按有效损耗率加放（不取整），与前端「金额」列同口径：
@@ -612,8 +614,10 @@ def _apply_spare_rate(order: PurchaseOrder, spare_rate: float | None) -> None:
 
     仅在 `spare_rate` 非 None 时调用（None 语义为「不覆盖已存值」，见 PRD Q1）。
     """
-    order.spare_rate = normalize_spare_rate(spare_rate)
-    order.spare_quantity = calc_spare_quantity(order.product_quantity, order.spare_rate)
+    # D4（2026-12-04 审核）：两列都是 Numeric，必须赋 Decimal
+    _rate = normalize_spare_rate(spare_rate)
+    order.spare_rate = None if _rate is None else Decimal(str(_rate))
+    order.spare_quantity = Decimal(calc_spare_quantity(order.product_quantity, order.spare_rate))
 
 
 async def _write_spare_rate_to_orders(
@@ -932,17 +936,27 @@ async def _apply_item_edit_entries(
     updated = 0
     involved_po_ids: list[int] = list(order_ids or [])
     touched_items: list[PurchaseOrderItem] = []
+
+    # B13（2026-12-04 审核）：**一次** IN 查询预取全部条目（原先每个 entry 各发一条，
+    # 保存 50 组编辑 = 50 次往返）。真正的批处理，而不是「循环里的批处理」。
+    all_item_ids: list[int] = []
+    for entry in data:
+        ids = entry.get('item_ids') or []
+        if ids and (entry.get('quantity') is not None or entry.get('loss_rate') is not None):
+            all_item_ids.extend(ids)
+    fetched_map: dict[int, PurchaseOrderItem] = {}
+    if all_item_ids:
+        fetched_result = await db.execute(
+            select(PurchaseOrderItem).where(PurchaseOrderItem.id.in_(sorted(set(all_item_ids))))
+        )
+        fetched_map = {i.id: i for i in fetched_result.scalars().all()}
+
     for entry in data:
         item_ids = entry.get('item_ids', [])
         new_quantity = entry.get('quantity')
         new_loss_rate = entry.get('loss_rate')
         if not item_ids or (new_quantity is None and new_loss_rate is None):
             continue
-        # 批量预取明细，避免循环内逐条 db.get 产生 N+1 查询
-        fetched_result = await db.execute(  # batch-loop: 有意逐行处理,非 N+1
-            select(PurchaseOrderItem).where(PurchaseOrderItem.id.in_(item_ids))
-        )
-        fetched_map = {i.id: i for i in fetched_result.scalars().all()}
         items = [fetched_map[iid] for iid in item_ids if iid in fetched_map]
         if not items:
             continue

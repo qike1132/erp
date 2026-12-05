@@ -33,7 +33,7 @@ from fastapi_app.services.product_service import (
     ProductHasRelatedStockOutsError,
     ProductNotFoundError,
 )
-from fastapi_app.shared.factory_scope import assert_product_factory_scoped
+from fastapi_app.shared.factory_scope import assert_product_factory_scoped, factory_scope_of
 from fastapi_app.shared_models import User
 
 router = APIRouter()
@@ -117,7 +117,9 @@ async def create_product(data: ProductCreate, db: AsyncSession=Depends(get_async
     """添加产品"""
     # 工厂隔离（P1-05）：厂绑定用户只能创建本厂产品，归属由登录用户决定，
     # 不接受客户端传参（与库存/订单写路径同口径）。
-    factory = _user.factory if (_user.factory and not _user.is_super) else data.factory
+    # 2026-12-04 审核 B9：`factory_scope_of` 对「超管/未绑定厂」返回空串，
+    # 故 `or data.factory` 恰好复现原 `else data.factory` 的语义。
+    factory = factory_scope_of(_user) or data.factory
     async with db_transaction(db):
         await product_service.create_product(
             db, name=data.name, barcode=data.barcode, price=data.price, image=data.image,

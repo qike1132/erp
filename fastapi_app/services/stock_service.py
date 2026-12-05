@@ -25,7 +25,11 @@ import logging
 # ---------------------------------------------------------------------------
 from fastapi_app.services.batch_service import calculate_available_shipment_quantity  # noqa: F401
 from fastapi_app.services.notification_service import StockEvent, publish_stock_event  # noqa: F401
-from fastapi_app.services.numbering import generate_stockin_number, generate_stockout_number  # noqa: F401
+from fastapi_app.services.numbering import (  # noqa: F401
+    generate_number_batch,
+    generate_stockin_number,
+    generate_stockout_number,
+)
 from fastapi_app.shared.stock_concurrency import get_product_for_update  # noqa: F401
 from fastapi_app.utils import log_inventory_change  # noqa: F401
 

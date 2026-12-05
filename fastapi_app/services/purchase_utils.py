@@ -58,7 +58,7 @@ def parse_source_order_ids(source_order_ids: str | list | None) -> list[int]:
         return []
 
 
-def normalize_spare_rate(rate: float | None) -> float | None:
+def normalize_spare_rate(rate: float | Decimal | None) -> float | None:
     """归一化损耗率（单位：千分之几）。
 
     口径与前端 `useSummaryModal.calcSpareQuantity` 保持一致：
@@ -87,7 +87,7 @@ def normalize_spare_rate(rate: float | None) -> float | None:
     return value
 
 
-def calc_spare_quantity(qty: float | None, rate: float | None) -> int:
+def calc_spare_quantity(qty: float | Decimal | None, rate: float | Decimal | None) -> int:
     """计算备品数量：`ceil(qty × rate / 1000)`（前后端同源的唯一后端实现）。
 
     与前端 `calcSpareQuantity` 语义逐字一致：

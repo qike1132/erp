@@ -438,6 +438,8 @@ def _decrypt_backup_content(
         # 检查环境变量
         env_password = os.environ.get('BACKUP_ENCRYPTION_PASSWORD')
         if not env_password:
+            # 2026-12-04 代码审核 B11：success 表示「请求处理完成」，valid 才是结论。
+            # 这里补 error_code 让调用方能机器判定「不是备份坏了，而是缺密码」。
             return content, True, {
                 'success': True,
                 'filename': filename,
@@ -449,7 +451,8 @@ def _decrypt_backup_content(
                 'table_count': None,
                 'total_rows': None,
                 'created_at': None,
-                'issues': ['文件已加密但未提供密码']
+                'issues': ['文件已加密但未提供密码'],
+                'error_code': 'ENCRYPTED_NO_PASSWORD',
             }
         password_to_use = env_password
     else:
@@ -470,7 +473,8 @@ def _decrypt_backup_content(
             'table_count': None,
             'total_rows': None,
             'created_at': None,
-            'issues': ['解密失败']
+            'issues': ['解密失败'],
+            'error_code': 'DECRYPTION_FAILED',
         }
 
 
