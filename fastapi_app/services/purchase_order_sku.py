@@ -271,30 +271,67 @@ async def invalidate_po_sku_for_order(db: AsyncSession, order_id: int) -> int:
     只删 pending 单：completed 快照是刻意冻结的（PO-2611 事故的修法，见
     ``bom_sync._inherit_fields`` 注释），删掉会破坏「已完成采购单的可追溯性」。
     """
-    if not order_id or not await po_sku_available(db):
+    # B-3（OCR 评审，2026-12-06）：`if not order_id` 会把 `order_id=0` 判为「无 id」。
+    # 0 在本仓不是合法主键（`normalize_composite_ids` 显式 `if source_id <= 0: raise`），
+    # 故当前不可达 —— 但判据把「非法 id 静默当无操作」固化成了契约。写明意图。
+    if order_id is None or order_id <= 0 or not await po_sku_available(db):
         return 0
     from fastapi_app.shared_models import PurchaseOrder
 
-    rows = (await db.execute(
-        select(PurchaseOrderSku.po_id)
-        .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderSku.po_id)
-        .where(
-            PurchaseOrderSku.source_order_id == order_id,
-            PurchaseOrderSku.source_record_type == 'order',
-            PurchaseOrder.status == 'pending',
+    # B-2（OCR 评审，2026-12-06）：两条 execute 必须包进 `begin_nested()`（savepoint）。
+    # 本函数在**调用方事务内**发 DELETE；asyncpg 上语句失败后事务进入 aborted 状态，
+    # 后续 `db.commit()` 必抛 `InFailedSqlTransaction` → `db_transaction` 的 except 只
+    # rollback，commit 抛错会让**整个删明细/改明细 500**，与包装函数 docstring 承诺的
+    # 「失败不阻断主流程」相反。`po_sku_available` 已用 `begin_nested` 包探测
+    # （本文件 :85）正是为了避开这个坑，此处照做。
+    try:
+        async with db.begin_nested():
+            rows = (await db.execute(
+                select(PurchaseOrderSku.po_id)
+                .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderSku.po_id)
+                .where(
+                    PurchaseOrderSku.source_order_id == order_id,
+                    PurchaseOrderSku.source_record_type == 'order',
+                    PurchaseOrder.status == 'pending',
+                )
+            )).scalars().all()
+            po_ids = [pid for pid in dict.fromkeys(rows) if pid]
+            if not po_ids:
+                return 0
+    except Exception as exc:  # defensive: savepoint 已回滚，外层事务仍可提交
+        logger.warning(
+            '逐 SKU 快照失效：查询 pending 采购单失败 order_id=%s: %s（外层事务不受影响）',
+            order_id, exc, exc_info=True,
         )
-    )).scalars().all()
-    po_ids = [pid for pid in dict.fromkeys(rows) if pid]
-    if not po_ids:
         return 0
 
-    result = await db.execute(
-        sa_delete(PurchaseOrderSku).where(
-            PurchaseOrderSku.po_id.in_(po_ids),
-            PurchaseOrderSku.source_order_id == order_id,
-            PurchaseOrderSku.source_record_type == 'order',
+    # B-4（OCR 评审，2026-12-06）：必须删该 PO 的**全部**快照行，不能只删本来源的行。
+    #
+    # `bom_sync._load_sku_lines_map`（bom_sync.py:204-207）的回退判据是**按 PO 整体判空**：
+    #     sku_map = await fetch_po_sku_map(db, [order.id for order in orders])
+    #     missing = [order for order in orders if not sku_map.get(order.id)]
+    # 只删本来源的行时，一张覆盖同客户**多张订单**的 pending PO（`purchase_order_generate`
+    # 按客户合并、`write_po_sku_rows` 一次写入全部来源的行）仍剩其他来源的行 →
+    # `sku_map[po.id]` 非空 → **不进 `missing`** → 不触发第二层 OrderItem 现算 →
+    # 被删订单那个 SKU 的旧 `order_qty` 仍在结果里。M-02 声称修掉的「下次保存 BOM
+    # 把已删 SKU 按旧数量写回」在多来源单上**原样存在**。
+    #
+    # 删整个 PO 的快照让它落空 → 回退链生效 → 按**当前** OrderItem 重算全部 SKU。
+    # 代价：同 PO 其他来源的快照也失效（连带重算），但重算源是 OrderItem 现值，
+    # 语义正确；且 pending 单的快照本就是「生成时快照」，BOM 保存会重建。
+    try:
+        async with db.begin_nested():
+            result = await db.execute(
+                sa_delete(PurchaseOrderSku).where(
+                    PurchaseOrderSku.po_id.in_(po_ids),
+                )
+            )
+    except Exception as exc:  # defensive: savepoint 已回滚，外层事务仍可提交
+        logger.warning(
+            '逐 SKU 快照失效：DELETE 失败 po_ids=%s: %s（外层事务不受影响）',
+            po_ids, exc, exc_info=True,
         )
-    )
+        return 0
     # `AsyncSession.execute()` 的类型标注是 `Result`（无 rowcount），实际 DELETE
     # 返回的是 `CursorResult`。rowcount 只用于日志与返回值，不影响正确性，
     # 故用 getattr 安全取值（驱动未提供时记 0）。

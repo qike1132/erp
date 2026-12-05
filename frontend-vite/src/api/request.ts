@@ -284,13 +284,25 @@ function _dedupeKey(
   params?: Record<string, unknown>,
   routeCancel = true,
   signal?: AbortSignal,
+  silent403 = false,
 ): string {
-  // 三个维度共同决定「能否共享同一条在途 Promise」：
+  // 四个维度共同决定「能否共享同一条在途 Promise」：
   // - routeCancel：决定是否注册到 _pendingControllers（会被 abortPendingRequests 取消），
   //   两种生命周期不能共用条目（P2-72）；
   // - signal：决定「谁能取消这次请求」，不同持有者的 signal 必须各自单飞
   //   （F1：否则 A abort 会连带取消 B）。
-  return `${url}?${params ? JSON.stringify(params) : ''}#rc:${routeCancel}#${_signalKey(signal)}`
+  // - silent403：决定「403 是否弹窗」，见下面 C-2 注释。
+  //
+  // C-2（OCR 评审，2026-12-06）：加 silent403 维度。
+  // 它现在是有**运行时后果**的请求级开关（拦截器读 error.config.silent403），
+  // 而去重命中会在透传之前直接 return 已有 Promise —— 同 URL 的「要静默」与
+  // 「不要静默」并发调用会共享一条 in-flight Promise，静默标记由**先到者**决定：
+  //   · 先到者带 silent403 → 后到者（想要弹窗）被静默，用户零感知；
+  //   · 先到者不带 → 后到者（30s 轮询）仍弹「权限不足」，H-03 修的病复发。
+  // 当前生产只有 unreadCount 一个调用方（恒带 silent403），故是修复引入的新耦合面
+  // 而非现存 bug；加维度即消除。代价：同 URL 的静默/非静默请求不再共享 Promise
+  // （多一次网络往返），仅影响声明了 silent403 的端点。
+  return `${url}?${params ? JSON.stringify(params) : ''}#rc:${routeCancel}#s403:${silent403 ? 1 : 0}#${_signalKey(signal)}`
 }
 
 export function get<T>(
@@ -299,7 +311,8 @@ export function get<T>(
   options?: { signal?: AbortSignal; routeCancel?: boolean; silent403?: boolean },
 ): Promise<T> {
   const routeCancel = options?.routeCancel !== false
-  const key = _dedupeKey(url, params, routeCancel, options?.signal)
+  // C-2：silent403 参与去重键 —— 同 URL 的静默/非静默请求不得共享 in-flight Promise
+  const key = _dedupeKey(url, params, routeCancel, options?.signal, options?.silent403 === true)
   const existing = _inflightGet.get(key)
   // 去重表按 unknown 存（不同调用方 T 不同），命中时按调用方声明的 T 返回
   if (existing) return existing as Promise<T>

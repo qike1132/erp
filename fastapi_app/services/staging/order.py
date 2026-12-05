@@ -66,14 +66,16 @@ def _order_extra_updates(entity, data: dict, _db: AsyncSession) -> None:
     #
     # 修法：把 None 显式转成 ValueError，让它走 400 通道。**不改变**「字段缺省 =
     # 不修改」的语义（`if 'quantity' in data` 仍只看键是否存在）。
+    # C-4（OCR 评审，2026-12-06）：`quantity` 的 None 判定已统一到 `_generic` 的
+    # `optional_int(..., reject_none=True)`，此处不再重复守卫 —— 两处判定同一输入
+    # 曾给相反结论（一个「不修改」、一个「报错」），靠调用顺序侥幸正确。
     if 'quantity' in data:
-        if data['quantity'] is None:
-            raise ValueError('数量不能为空')
         qty = int(data['quantity'])
         validate_quantity_range(qty)
     if 'deduct_stock' in data:
         entity.deduct_stock = bool(data['deduct_stock'])
     if 'deduct_quantity' in data:
+        # deduct_quantity 只在 extra_updates 里出现（_generic 不处理它），故守卫留在此处
         if data['deduct_quantity'] is None:
             raise ValueError('抵扣数量不能为空')
         deduct_qty = int(data['deduct_quantity'])

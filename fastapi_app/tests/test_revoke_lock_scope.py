@@ -76,22 +76,32 @@ def test_lock_is_not_single_source(func_body: str) -> None:
     )
 
 
-def test_deleted_source_locked_first(func_body: str) -> None:
-    """被删来源必须在**第一步**就锁（保住「先锁后读」的防交错保护）。
+def test_single_lock_call_sorted(func_body: str) -> None:
+    """必须**一次**取锁且按 `sorted()` —— 分两步会 AB-BA 死锁。
 
-    原注释：「锁晚了则『删空 BOM 撤销』与『并发保存 BOM 触发自动生成』可能交错，
-    留下引用空 BOM 的孤儿 pending 单」。M-03 扩大锁范围时不得把这道保护推后。
+    死锁场景：候选来源 {A, B, C}，被删的是 B。
+      生成侧按 sorted 要 A→B→C；
+      撤销侧若「先锁被删来源 B，再补锁其余」⇒ T1 持 A 等 B、T2 持 B 等 A。
+    所以两侧都必须在**同一轮**按 sorted 顺序取锁。
     """
-    first_lock = "await acquire_source_locks(db, [f'{record_type}:{source_id}'])"
-    assert first_lock in func_body, (
-        f'被删来源必须在查 sku_rows 之前先锁（{first_lock}）—— '
-        '推后会削弱「po_ids 为空也锁」的防交错保护'
+    assert func_body.count('await acquire_source_locks(') == 1, (
+        f'_revoke_by_source 必须只取一次锁（分两步会 AB-BA），'
+        f'实际 {func_body.count("await acquire_source_locks(")} 次'
     )
-    # 且必须在 sku_rows 查询之前
-    lock_pos = func_body.find(first_lock)
-    sku_pos = func_body.find('sku_rows = (await db.execute(')
-    assert 0 < lock_pos < sku_pos, (
-        f'第 (1) 步取锁（@{lock_pos}）必须在 sku_rows 查询（@{sku_pos}）之前'
+    assert 'sorted(all_source_ids)' in func_body, (
+        '锁集必须按 sorted() 传入（与生成侧 acquire_source_locks 同序）'
+    )
+    # 不得残留「先锁被删来源」的单元素取锁
+    single = "acquire_source_locks(db, [f'{record_type}:{source_id}'])"
+    assert single not in func_body, (
+        f'不得先单独锁被删来源（{single}）—— 排序靠后时会与生成侧 AB-BA'
+    )
+
+
+def test_deleted_source_in_lock_set(func_body: str) -> None:
+    """被删来源必须无条件在锁集里（po_ids 为空时也锁，保住防交错保护）。"""
+    assert "all_source_ids.add(f'{record_type}:{source_id}')" in func_body, (
+        '被删来源必须无条件加入锁集 —— 否则 po_ids 空时会退化成完全不锁'
     )
 
 

@@ -58,11 +58,11 @@ def optional_text(
         return None
     if not isinstance(raw, str):
         raise ValueError(f'字段 {key} 必须是文本，收到 {type(raw).__name__}')
+    # C-3（OCR 评审，2026-12-06）：原先这里还有一段 `if not value: ...` ——
+    # **永不执行**（上面的 :55 已拦下空串与纯空白，非 str 也已拦），是死代码。
+    # 它还是同一语义的重复实现（两处 `raise ValueError(f'{field_label or key}不能为空')`），
+    # 后续改文案/改判定只改一处会静默不一致。已删除。
     value = raw.strip() if strip else raw
-    if not value:
-        if reject_blank:
-            raise ValueError(f'{field_label or key}不能为空')
-        return None
     if len(value) > max_length:
         raise ValueError(f'字段 {key} 超长（{len(value)} > {max_length}）')
     return value
@@ -88,17 +88,29 @@ def optional_int(
     *,
     minimum: int | None = 1,
     maximum: int | None = None,
+    reject_none: bool = False,
+    field_label: str = '',
 ) -> int | None:
     """取一个可选整数。
 
     严格拒绝：``bool``（Python 里 ``True`` 是 int 子类）、浮点、字符串数字。
     宽松的 ``int(data[key])`` 会把 ``12.9`` 静默截成 12 —— 数量字段截断是数据事故，
     不是便利。
+
+    ``reject_none``（C-4，OCR 评审 2026-12-06）：与 ``optional_text`` 的
+    ``reject_blank`` 同构。键缺省仍返回 ``None``（不修改）；键**存在但值为 None**
+    时默认也返回 ``None``（不修改），``reject_none=True`` 则抛 ``ValueError``。
+
+    为什么需要：`_generic` 与 `extra_updates` 曾对**同一输入**给相反结论 ——
+    `optional_int` 说「不修改」、`_order_extra_updates` 的守卫说「报错」。
+    靠调用顺序侥幸正确；统一到一处即消除该分裂。
     """
     if key not in data:
         return None
     raw = data[key]
     if raw is None:
+        if reject_none:
+            raise ValueError(f'{field_label or key}不能为空')
         return None
     if isinstance(raw, bool) or not isinstance(raw, int):
         raise ValueError(f'字段 {key} 必须是整数，收到 {type(raw).__name__}')

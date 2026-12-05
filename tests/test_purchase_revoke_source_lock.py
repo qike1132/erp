@@ -178,9 +178,9 @@ async def test_revoke_by_source_takes_typed_lock(func, expected_lock: str) -> No
         result = await func(db, 123)
 
     assert result == {'revoked': 0, 'orders_reset': 0}
-    # M-03 后是两步取锁：(1) 先锁被删来源（保「先锁后读」），(2) 补锁其余来源。
-    # 本用例 sku_rows 为空 → po_ids 空 → 第 (2) 步不发生，只应有 1 次取锁。
-    assert len(events) == 1, f'sku_rows 空时应只取一次锁（被删来源），实际 {events}'
+    # M-03 后是**一次**取锁（`sorted(all_source_ids)`）—— 分两步会 AB-BA 死锁，
+    # 见 purchase_order_revoke.py 该处注释。本用例 sku_rows 为空 → 锁集只剩被删来源。
+    assert len(events) == 1, f'应只取一次锁，实际 {events}'
     locked_ids = events[0][1]
     assert expected_lock in locked_ids, (
         f'typed 锁键 {expected_lock!r} 必须在锁集里（裸 id 对不上就白锁）；'
@@ -215,21 +215,22 @@ async def test_revoke_by_source_locks_all_sources_of_candidate_pos(func, expecte
     with patch(f'{IDEMPOTENCY_MOD}.acquire_source_locks', new=_lock_recorder(events)):
         await func(db, 123)
 
-    # 两步取锁：第 1 次锁被删来源，第 2 次补锁候选 PO 的全部来源
-    assert len(events) == 2, f'应取两次锁（被删来源 + 候选 PO 全部来源），实际 {events}'
-    first_ids = set(events[0][1])
-    second_ids = set(events[1][1])
-    assert expected_lock in first_ids, (
-        f'第 1 步必须先锁被删来源 {expected_lock!r}（保住「先锁后读」）；实际 {sorted(first_ids)}'
+    # **一次**取锁：候选 PO 的全部来源 + 被删来源，按 sorted 传入。
+    # 分两步（「先锁被删来源，再补锁其余」）会在被删来源排序靠后时 AB-BA 死锁：
+    # 生成侧按 sorted 要 A→B→C，撤销侧若先锁 B ⇒ T1 持 A 等 B、T2 持 B 等 A。
+    assert len(events) == 1, f'必须一次取锁（分两步会 AB-BA），实际 {events}'
+    locked_ids = set(events[0][1])
+    assert expected_lock in locked_ids, (
+        f'被删来源 {expected_lock!r} 必须在锁集里；实际 {sorted(locked_ids)}'
     )
-    assert 'order:101' in second_ids, (
-        f'第 2 步必须补锁同 PO 的其余来源（否则并发生成侧仍可插入）；实际 {sorted(second_ids)}'
+    assert 'order:101' in locked_ids, (
+        f'同 PO 的其余来源必须在锁集里（否则并发生成侧仍可插入）；实际 {sorted(locked_ids)}'
     )
-    assert 'stockin:555' in second_ids, (
-        f'跨类型的来源也必须补锁（order.id 与 stockin.id 会撞号，必须带 typed 前缀）；'
-        f'实际 {sorted(second_ids)}'
+    assert 'stockin:555' in locked_ids, (
+        f'跨类型的来源也必须在锁集里（order.id 与 stockin.id 会撞号，必须带 typed 前缀）；'
+        f'实际 {sorted(locked_ids)}'
     )
-    # 第 2 步必须按 sorted 传入（与生成侧同序，避免 AB-BA）
-    assert events[1][1] == sorted(events[1][1]), (
-        f'第 2 步锁集必须按 sorted() 传入，实际 {events[1][1]}'
+    # 必须按 sorted 传入（与生成侧 acquire_source_locks 同序，避免 AB-BA）
+    assert events[0][1] == sorted(events[0][1]), (
+        f'锁集必须按 sorted() 传入，实际 {events[0][1]}'
     )

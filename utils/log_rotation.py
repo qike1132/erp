@@ -412,8 +412,13 @@ def prune_log_files(log_dir, *, keep_days=DEFAULT_LOG_POLICY.keep_days,
         if _protected(oldest):
             # M-16：受保护文件不能删，但也不该让它卡住体积闸门 —— 跳过它继续看下一个。
             # （否则一个 11MB 的 NSSM 历史日志会让整轮体积清理失效。）
+            #
+            # A-1（OCR 评审，2026-12-06）：**不得**从 `total` 里扣掉它的体积 ——
+            # 它仍在盘上，扣掉会让 `total` 低估真实占用，闸门提前认为「已达标」而停止
+            # 删除。实测（受保护文件 mtime 最旧、cap=9MB、三文件共 13MB）：
+            # 扣减版 `on_disk=13MB`（超上限 44%）、`deleted=[]`、未保护文件全部存活；
+            # 不扣减版 `on_disk=9MB`、正确删掉未保护文件。
             survivors.pop(0)
-            total -= oldest.stat().st_size if oldest.is_file() else 0
             survivors.append(oldest)                # 挪到队尾，避免下一轮又从它开始
             if all(_protected(s) for s in survivors):
                 break                               # 全是受保护的 → 体积上限这一轮只能放弃

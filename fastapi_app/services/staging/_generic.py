@@ -207,14 +207,32 @@ async def _generic_update_staging_entity(
     # 此前是 `entity.x = data['x']` 直赋：超长 → 落库时 500（而非 400），
     # `int(data['quantity'])` 会把 12.9 静默截成 12。校验失败抛 ValueError，
     # 端点的 db_transaction 统一转 400。
-    # M-23（2026-12-05 审计）：`customer` / `product_name` 是 nullable=False 列，
-    # 本就**不能**清空 —— 原来把「键存在但值为空」当「不修改」，用户删空后提交会
-    # 静默 200、字段还是旧值（以为改成功了）。改用 reject_blank：键缺省仍「不修改」，
-    # 键存在但为空则 400。
+    # M-23（2026-12-05 审计）：`customer` / `product_name` 在**订单/备货**暂存上是
+    # nullable=False 列，本就**不能**清空 —— 原来把「键存在但值为空」当「不修改」，
+    # 用户删空后提交会静默 200、字段还是旧值（以为改成功了）。改用 reject_blank：
+    # 键缺省仍「不修改」，键存在但为空则 400。
+    #
+    # C-1（OCR 评审，2026-12-06）：**`StagingStockOut.customer` 是 `nullable=True`**
+    # （`shared_models/staging_stock_out.py:31`），与另两个实体不同。对它用
+    # reject_blank 会把「合法的清空意图」硬拒成 400 —— 而该列的清空在业务上**已被
+    # 下游明确允许**：`staging/stockout.py:214` 的
+    # `if not staging.customer: raise ValueError('...必须选择客户，需要有订单支持')`
+    # 是在 **confirm 环节**报可行动的业务错误，不是「不允许存在」的状态。
+    # 故 reject_blank 按 `model_class` 的实际可空性决定，不写死 True。
+    #
+    # 读可空性用 `__table__.columns`（SQLAlchemy 模型都有）；测试桩（裸类）没有
+    # `__table__` 时**按可空处理**（不硬拒）—— 保守方向是「不改变既有行为」，
+    # 且 `test_dict_field_guard.py` 的 `_EntityModel` 桩不关心这条。
+    _customer_col = None
+    _table = getattr(model_class, '__table__', None)
+    if _table is not None:
+        _customer_col = _table.columns.get('customer')
+    _customer_not_nullable = bool(_customer_col is not None and not _customer_col.nullable)
     customer = optional_text(data, 'customer', max_length=100,
-                             reject_blank=True, field_label='客户')
+                             reject_blank=_customer_not_nullable, field_label='客户')
     if customer is not None:
         entity.customer = customer
+    # product_name 三个实体都是 nullable=False，无条件 reject_blank
     product_name = optional_text(data, 'product_name', max_length=200,
                                 reject_blank=True, field_label='产品名称')
     if product_name is not None:
@@ -228,7 +246,11 @@ async def _generic_update_staging_entity(
             entity.is_validated = False
             entity.product_id = None
             entity.validation_error = f'产品"{product_name}"不存在'
-    quantity = optional_int(data, 'quantity', minimum=1, maximum=9_999_999)
+    # C-4（OCR 评审，2026-12-06）：`reject_none=True` —— 键存在但值为 None 时报错。
+    # 原来 `optional_int` 返 None（不修改）而 `_order_extra_updates` 的守卫抛 400，
+    # 同一输入两个相反结论，靠调用顺序侥幸正确。统一到这一处。
+    quantity = optional_int(data, 'quantity', minimum=1, maximum=9_999_999,
+                            reject_none=True, field_label='数量')
     if quantity is not None:
         entity.quantity = quantity
     if extra_updates:

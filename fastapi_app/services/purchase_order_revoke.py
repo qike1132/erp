@@ -283,33 +283,53 @@ async def _revoke_by_source(db: AsyncSession, record_type: str, source_id: int) 
     # M-03（2026-12-05 审计）：锁范围必须覆盖**目标采购单的全部来源**，不能只锁被删的那一个。
     #
     # 原实现只锁 `f'{record_type}:{source_id}'`（单个），而生成侧
-    # `acquire_source_locks` 是按 `sorted(composite_ids)` 逐个取全部来源。一张采购单
+    # `acquire_source_locks` 按 `sorted(composite_ids)` 逐个取全部来源。一张采购单
     # 覆盖同客户多张订单时，撤销路径只锁被删的那一张，**同单其余来源订单仍可被并发生成侧
     # 插入** —— `_revoke_targets` 依据删除前的 `order_ids` 快照重算，并发插入的新来源可能
     # 落在已删 PO 的 sku 快照上变成孤儿。
     #
-    # 修法分两步，**两步都不破坏原注释的「先锁后读」**：
-    #   (1) 先锁被删来源 —— 与原实现一致，保住「po_ids 为空也锁」的防交错保护
-    #       （原注释：「锁晚了则『删空 BOM 撤销』与『并发保存 BOM 触发自动生成』可能交错」）；
-    #   (2) 查出候选 PO 的全部来源后，再按生成侧同款 `sorted()` 补锁其余来源。
-    # advisory lock 可重入，重复锁同一键无副作用；两次都按 sorted 传入，
-    # 与生成侧锁序一致不会 AB-BA。
+    # 修法：**一次**查询取回全部候选来源 → **一次** `acquire_source_locks(sorted(...))`。
     #
-    # 为什么不用「preliminary → 锁 → 重取」三轮查询：
-    # `fastapi_app/tests/test_purchase_auto_generate.py:40` 写明「**按调用顺序编排**的
-    # `db.execute` 序列：多一次查询会把整段编排错位」，实测加两轮让 4 条用例炸在
-    # `StopAsyncIteration`。本方案只多 1 次查询（sku 改三列），编排可同步更新。
+    # ⚠️ **必须一次锁全部、不能分两步**（这是本条最易踩的坑）：
+    # 若「先锁被删来源，再补锁其余来源」，当被删来源在排序中靠后时（如删 B、其余是 A/C），
+    # 撤销侧第 1 步先锁 B，而生成侧按 sorted 要 A→B→C —— T1 持 A 等 B、T2 持 B 等 A
+    # ⇒ **AB-BA 死锁**（比原缺陷的孤儿更严重）。两侧都必须在**同一轮**按 sorted 顺序取锁。
+    #
+    # `po_ids` 为空时也照锁：保住原注释的防交错保护（「锁晚了则『删空 BOM 撤销』与
+    # 『并发保存 BOM 触发自动生成』可能交错，留下引用空 BOM 的孤儿 pending 单」）。
+    # 空时锁集退化为「被删来源」单元素 —— 单元素无排序问题，不会 AB-BA。
+    #
+    # 为什么不多加查询：`fastapi_app/tests/test_purchase_auto_generate.py:40` 写明
+    # 「**按调用顺序编排**的 `db.execute` 序列：多一次查询会把整段编排错位」，
+    # 实测加两轮让 4 条用例炸在 `StopAsyncIteration`。本方案只 1 次查询。
     #
     # 用 `row[i]` 索引取而非元组解包：按调用序列编排的 mock 对所有查询返回同一形状，
     # 解包会因列数不符炸（实测 `too many values to unpack`）。
-    await acquire_source_locks(db, [f'{record_type}:{source_id}'])
-
+    # B-1（OCR 评审，2026-12-06）：用**子查询**收窄扫描范围，仍是 1 次 `execute`。
+    #
+    # 原写法 `where(source_record_type.is_not(None), source_order_id.is_not(None))`
+    # 把整张 `purchase_order_sku` 拉进内存（全表扫）。该表按「1 客户 1 单 × 每来源每
+    # 产品一行」增长，与订单量同阶；且 `_revoke_by_source` 在 `ORDER_DELETED` 提交后
+    # 回调里跑（独立事务），慢查询占的是那条连接。
+    #
+    # 子查询 `po_id IN (SELECT po_id WHERE source_record_type=? AND source_order_id=?)`
+    # 让内层走 `idx_purchase_order_sku_source`（`shared_models/purchase_order.py:341`），
+    # 外层再按 `po_id` 索引取全部来源 —— 扫描范围从全表收窄到「该来源命中的 PO」。
+    _source_po_ids = (
+        select(PurchaseOrderSku.po_id)
+        .where(
+            PurchaseOrderSku.source_record_type == record_type,
+            PurchaseOrderSku.source_order_id == source_id,
+        )
+        .scalar_subquery()
+    )
     sku_rows = (await db.execute(
         select(
             PurchaseOrderSku.po_id,
             PurchaseOrderSku.source_record_type,
             PurchaseOrderSku.source_order_id,
         ).where(
+            PurchaseOrderSku.po_id.in_(_source_po_ids),
             PurchaseOrderSku.source_record_type.is_not(None),
             PurchaseOrderSku.source_order_id.is_not(None),
         )
@@ -320,15 +340,16 @@ async def _revoke_by_source(db: AsyncSession, record_type: str, source_id: int) 
         row[0] for row in sku_rows
         if row[1] == record_type and row[2] == source_id
     }
-    if not po_ids:
-        return {'revoked': 0, 'orders_reset': 0}
 
-    # 补锁这些 PO 的**全部**来源（typed，跨 order/stockin）
+    # 锁集 = 这些 PO 的**全部**来源（typed，跨 order/stockin）+ 被删来源本身
     all_source_ids = {
         f'{row[1]}:{row[2]}' for row in sku_rows if row[0] in po_ids
     }
-    if all_source_ids - {f'{record_type}:{source_id}'}:
-        await acquire_source_locks(db, sorted(all_source_ids))
+    all_source_ids.add(f'{record_type}:{source_id}')
+    await acquire_source_locks(db, sorted(all_source_ids))
+
+    if not po_ids:
+        return {'revoked': 0, 'orders_reset': 0}
 
     targets = list((await db.execute(
         select(PurchaseOrder).where(

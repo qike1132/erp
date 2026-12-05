@@ -308,7 +308,18 @@ async def lifespan(application: FastAPI):
                 '备份记录同步出现 %d 个错误（详情见 records.py 日志）: %s',
                 len(sync_result['errors']), sync_result['errors'][:5],
             )
-        if sync_result.get('backfilled', 0) > 0 or sync_result.get('orphaned', 0) > 0 or sync_result.get('errors'):
+        # A-3（OCR 评审，2026-12-06）：`unrecognized` 此前无人消费（M-08 只写不读）。
+        # 它是「文件在盘上但命名白名单漏识别」的信号 —— 意味着该备份的 DB 记录
+        # **差点被当孤立删掉**（M-08 的 `Path.exists()` 复核拦住了）。零信号会让
+        # 命名格式漂移长期无人发现，与 N1 评审为 `errors` 加消费方的理由同源。
+        if sync_result.get('unrecognized'):
+            logger.warning(
+                '备份记录同步：%d 个备份文件在盘上但未被命名白名单识别（已保留其 DB 记录，'
+                '未按孤立清理）。若这是新格式，请检查 _is_backup_file / BACKUP_NAME_PREFIXES: %s',
+                len(sync_result['unrecognized']), sync_result['unrecognized'][:5],
+            )
+        if (sync_result.get('backfilled', 0) > 0 or sync_result.get('orphaned', 0) > 0
+                or sync_result.get('errors') or sync_result.get('unrecognized')):
             logger.info(
                 '备份记录同步完成: 补录 %d 条, 清理孤立 %d 条, 修正僵尸 %d 条',
                 sync_result['backfilled'], sync_result['orphaned'], sync_result.get('zombie_fixed', 0),

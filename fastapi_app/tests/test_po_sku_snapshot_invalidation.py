@@ -166,3 +166,88 @@ def test_docstring_records_the_incident(po_sku_src: str) -> None:
     assert 'M-02' in body
     assert '三层回退链' in body, '必须说明为什么「失效」比「重建」安全'
     assert 'PO-2611' in body, '必须说明为什么不动 completed'
+
+
+# --------------------------------------------------------------------------
+# B-4：失效必须让 PO 整体落空（否则 bom_sync 的按 PO 判空回退不触发）
+# --------------------------------------------------------------------------
+
+def test_delete_whole_po_not_just_this_source(po_sku_src: str) -> None:
+    """B-4（OCR 评审，2026-12-06）：DELETE 不得带 `source_order_id` 收窄条件。
+
+    `bom_sync._load_sku_lines_map`（bom_sync.py:204-207）的回退判据是**按 PO 整体判空**：
+        sku_map = await fetch_po_sku_map(db, [order.id for order in orders])
+        missing = [order for order in orders if not sku_map.get(order.id)]
+    只删本来源的行时，一张覆盖同客户**多张订单**的 pending PO 仍剩其他来源的行 →
+    `sku_map[po.id]` 非空 → 不进 `missing` → 不触发第二层 OrderItem 现算 →
+    被删订单那个 SKU 的旧 `order_qty` 仍在结果里（M-02 声称修掉的病在多来源单上原样存在）。
+    """
+    body = _func_body(po_sku_src, 'invalidate_po_sku_for_order')
+    # 取 `sa_delete(...)` 那一整个语句（到缩进回到 4 空格的下一行）
+    lines = body.splitlines()
+    start = next(i for i, ln in enumerate(lines) if 'sa_delete(PurchaseOrderSku)' in ln)
+    stmt_lines = [lines[start]]
+    for ln in lines[start + 1:]:
+        if ln.strip() and not ln.startswith(' ' * 16):
+            break
+        stmt_lines.append(ln)
+    delete_stmt = '\n'.join(stmt_lines)
+
+    assert 'PurchaseOrderSku.po_id.in_(po_ids)' in delete_stmt, (
+        f'DELETE 必须按 po_id 删整个 PO 的快照；实际语句：\n{delete_stmt}'
+    )
+    assert 'source_order_id' not in delete_stmt, (
+        'DELETE 不得按 source_order_id 收窄 —— 那会让多来源 PO 残留其他来源的行，'
+        'bom_sync 的按 PO 判空回退不触发，B-4 复发'
+    )
+    assert 'source_record_type' not in delete_stmt, (
+        'DELETE 不得按 source_record_type 收窄（同上）'
+    )
+
+
+def test_b4_rationale_documented(po_sku_src: str) -> None:
+    """注释必须写明 B-4 与「按 PO 整体判空」的机制。"""
+    body = _func_body(po_sku_src, 'invalidate_po_sku_for_order')
+    assert 'B-4' in body
+    assert '按 PO 整体判空' in body or '按 PO 整体**判空**' in body
+
+
+# --------------------------------------------------------------------------
+# B-2：两条 execute 必须包 savepoint（失败不污染调用方事务）
+# --------------------------------------------------------------------------
+
+def test_both_executes_wrapped_in_savepoint(po_sku_src: str) -> None:
+    """B-2（OCR 评审，2026-12-06）：SELECT 与 DELETE 都必须包 `begin_nested()`。
+
+    本函数在**调用方事务内**发 DELETE；asyncpg 上语句失败后事务进入 aborted 状态，
+    后续 `db.commit()` 必抛 `InFailedSqlTransaction` → `db_transaction` 的 except 只
+    rollback，commit 抛错会让**整个删明细/改明细 500**，与包装函数 docstring 承诺的
+    「失败不阻断主流程」相反。`po_sku_available` 已用 `begin_nested` 包探测正是为此。
+    """
+    body = _func_body(po_sku_src, 'invalidate_po_sku_for_order')
+    n_nested = body.count('async with db.begin_nested():')
+    assert n_nested >= 2, (
+        f'SELECT 与 DELETE 都必须包 begin_nested()（savepoint），实际 {n_nested} 处'
+    )
+    # 每个 begin_nested 后必须有 except 兜底
+    assert body.count('except Exception as exc:') >= 2, (
+        '两处 savepoint 都要有 except 兜底（失败只记 warning、返回 0）'
+    )
+    assert '外层事务不受影响' in body, '日志必须说明外层事务不受影响'
+
+
+# --------------------------------------------------------------------------
+# B-3：order_id=0 的判据
+# --------------------------------------------------------------------------
+
+def test_order_id_zero_is_explicit(po_sku_src: str) -> None:
+    """B-3（OCR 评审，2026-12-06）：`if not order_id` 会把 0 判为「无 id」。
+
+    0 在本仓不是合法主键（`normalize_composite_ids` 显式 `if source_id <= 0: raise`），
+    当前不可达 —— 但判据把「非法 id 静默当无操作」固化成了契约。写明意图。
+    """
+    body = _func_body(po_sku_src, 'invalidate_po_sku_for_order')
+    assert 'order_id is None or order_id <= 0' in body, (
+        '必须显式判 `order_id is None or order_id <= 0`，不能只写 `if not order_id`'
+    )
+    assert 'B-3' in body

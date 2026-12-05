@@ -766,7 +766,10 @@ async def sync_backup_records() -> dict:
     已修正的僵尸状态不再为 running）。
 
     Returns:
-        dict: {'backfilled': N, 'orphaned': N, 'zombie_fixed': N, 'errors': [...]}
+        dict: {'backfilled': N, 'orphaned': N, 'zombie_fixed': N, 'errors': [...],
+               'unrecognized': [...]}
+        ``unrecognized``（M-08/A-3）：文件在盘上但不在 ``list_backup_files()`` 结果里
+        ——疑似命名白名单漏识别，其 DB 记录**已保留**（未按孤立清理）。
     """
     # 延迟导入避免循环依赖
     from sqlalchemy import delete as sa_delete
