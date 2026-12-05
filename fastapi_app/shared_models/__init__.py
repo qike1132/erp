@@ -190,8 +190,28 @@ __all__ = [
 from sqlalchemy import Table as _SaTable
 from sqlalchemy import event as _sa_event
 
-_PG_ONLY_INDEX_SUFFIX = '_no_date_seq'
+_PG_ONLY_INDEX_SUFFIXES = (
+    '_no_date_seq',
+    # GIN + 表达式索引（如 purchase_order.source_order_ids 的 `::jsonb`）：
+    # SQLite 既没有 GIN 也不认 `::` 转换（报 unrecognized token ":"），
+    # `create_all` 会整批失败。D3 在 ORM 里声明该索引后暴露了这个洞
+    # （此前只声明在迁移里，SQLite 单测碰不到），故按后缀一并摘除。
+    '_gin',
+)
 _pg_only_index_stash: list = []
+
+
+def _is_pg_only_index(idx) -> bool:
+    """该索引是否只能在 PostgreSQL 上建（SQLite 后端须摘除）。
+
+    判据两条任一命中：名字以已知后缀结尾；或索引表达式里含 `::` 转换
+    （任何非 PG 方言都不认）。
+    """
+    name = idx.name or ''
+    if any(name.endswith(suffix) for suffix in _PG_ONLY_INDEX_SUFFIXES):
+        return True
+    expressions = getattr(idx, 'expressions', ()) or ()
+    return any('::' in str(expr) for expr in expressions)
 
 
 def _stash_pg_only_indexes_for(connection, tables):
@@ -200,7 +220,7 @@ def _stash_pg_only_indexes_for(connection, tables):
         return
     for table in tables:
         for idx in list(table.indexes):
-            if idx.name and idx.name.endswith(_PG_ONLY_INDEX_SUFFIX):
+            if _is_pg_only_index(idx):
                 table.indexes.remove(idx)
                 _pg_only_index_stash.append((table, idx))
 
