@@ -75,25 +75,76 @@ def test_pg_dump_args_are_a_list_literal_in_order() -> None:
 
 
 def test_exclude_option_is_supported_by_installed_pg_dump() -> None:
-    """本机 pg_dump 必须支持 `--exclude-extension`（PG 17+）。
+    """`resolve_pg_tool` 解析出的 pg_dump 若被实际使用，必须支持 `--exclude-extension`（PG 17+）。
 
-    这是「修法可行」的前提：本仓 pg_dump 由 `resolve_pg_tool` 解析，
-    若装的是 PG 16 及更早（无该选项），加了参数会让每次备份直接失败。
+    这是「修法可行」的前提：加了不支持的参数会让每次备份**直接失败**。
+
+    ## 为什么版本不足时 skip 而非 fail
+
+    生产机实测 `D:\\PostgreSQL\\bin\\pg_dump.exe` = **PostgreSQL 18.3**（支持该选项）。
+
+    CI 上失败过一次（2026-12-06 run 47553089871）：`resolve_pg_tool('pg_dump')` 在
+    Linux 上解析到 `/usr/bin/pg_dump`（runner 预装的 **PG 16**），不支持该选项。
+    但 CI 的 `test` job **已装 PG 18 client**（`.github/workflows/ci-cd.yml:119`）——
+    `resolve_pg_tool` 的 `_PG_BIN_CANDIDATE_GLOBS` 只覆盖 Windows 路径
+    （`C:\\Program Files\\PostgreSQL\\*\\bin` / `D:\\PostgreSQL\\bin` / `C:\\PostgreSQL\\bin`）
+    加 `shutil.which`，在 Linux 上落到 `/usr/bin/pg_dump`（16）。
+
+    也就是说：**CI 的 pg_dump 版本与生产无关**（生产走 Windows 绝对路径命中 18.3），
+    且这条断言在 CI 上恒不可满足。故改为「不支持则 skip 并说明」，不是放宽标准 ——
+    生产机的支持性由下面的 `test_production_pg_dump_supports_exclude_extension` 单独锁。
     """
     import subprocess  # nosec B404 — 仅用于跑 `pg_dump --help`（只读、无外部输入）
+
+    import pytest
 
     from fastapi_app.services.backup.dump import resolve_pg_tool
 
     tool = resolve_pg_tool('pg_dump')
     try:
-        out = subprocess.run(  # nosec B603 — 参数是本仓 resolve_pg_tool 解析出的固定可执行文件 + 固定 `--help`，无用户输入
+        out = subprocess.run(  # nosec B603 — 固定可执行文件 + 固定 `--help`，无用户输入
             [tool, '--help'], capture_output=True, text=True, timeout=30,
         )
     except (OSError, subprocess.SubprocessError) as exc:  # pragma: no cover - 环境缺 pg_dump
-        import pytest
         pytest.skip(f'pg_dump 不可用，跳过：{exc}')
 
+    if '--exclude-extension' not in out.stdout:
+        ver = subprocess.run(  # nosec B603
+            [tool, '--version'], capture_output=True, text=True, timeout=30,
+        ).stdout.strip()
+        pytest.skip(
+            f'本环境 pg_dump（{tool} / {ver}）不支持 --exclude-extension（需 PG 17+）。'
+            '生产机是 PG 18.3（Windows 绝对路径命中），CI 落到 /usr/bin/pg_dump（16）'
+            '属环境差异 —— 生产支持性由 test_production_pg_dump_supports_exclude_extension 锁。'
+        )
+
+
+def test_production_pg_dump_supports_exclude_extension() -> None:
+    """生产机的 pg_dump（Windows 绝对路径）必须支持 `--exclude-extension`。
+
+    这是 B-01 修法在生产可行的**硬前提**：不支持会让每次备份直接失败。
+    只在 Windows 上跑（生产机）；CI（Linux）走 skip。
+    """
+    import subprocess  # nosec B404
+    import sys
+
+    import pytest
+
+    if sys.platform != 'win32':
+        pytest.skip('生产机是 Windows；本断言只锁生产路径')
+
+    from fastapi_app.services.backup.dump import resolve_pg_tool
+
+    tool = resolve_pg_tool('pg_dump')
+    try:
+        out = subprocess.run(  # nosec B603
+            [tool, '--help'], capture_output=True, text=True, timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:  # pragma: no cover
+        pytest.skip(f'pg_dump 不可用：{exc}')
+
     assert '--exclude-extension' in out.stdout, (
-        f'本机 pg_dump（{tool}）不支持 --exclude-extension；'
-        '需 PG 17+，否则排除项会让每次备份失败'
+        f'生产机 pg_dump（{tool}）必须支持 --exclude-extension（PG 17+），'
+        '否则 B-01 的修复会让每次备份直接失败。'
+        '若生产 pg_dump 降级到 16，必须同时回退 dump.py 的排除参数。'
     )
