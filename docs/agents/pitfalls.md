@@ -347,6 +347,79 @@ Start-Process -FilePath 'C:\Program Files\PowerShell\7\pwsh.exe' `
    / 输出中文不乱码），重建后实测 6 passed、EXITCODE=0。**重建不是无损恢复**：
    原脚本里若还有别的兼容分支，已随删除丢失。
 
+## 21. `alembic upgrade --sql` 预览会把 `sa.text()` 的绑定参数渲染成 `NULL`
+
+2026-12-06 部署前预览迁移 126（`pg_standalone_126_finished_stock_remark_manage`），
+`--sql` 输出：
+
+```sql
+INSERT INTO permission (code, name, ...) SELECT NULL, NULL, NULL, 'core', ...
+WHERE NOT EXISTS (SELECT 1 FROM permission WHERE code = NULL);
+```
+
+看着像「每次都插一行 `code=NULL` 的垃圾权限行」（`code = NULL` 恒不成立 ⇒ `NOT EXISTS` 恒真
+⇒ 无条件插入）。**实际是预览失真**：源码用的是绑定参数
+（`_INSERT_SQL` 的 `:code_ins` / `:code_where`，值为 `_CODE` 常量），而 `--sql` 离线模式
+无法解析 `sa.text()` 的绑定参数，一律渲染成 `NULL`。
+
+真跑后实测：`permission` 表 `code IS NULL` 的行 **0 条**，
+`code='finished_stock_remark_manage'` 正常落库（id=263）。
+
+**判据与做法**：
+1. `--sql` 只用来确认**语句形状**（`DROP INDEX CONCURRENTLY` / `CREATE INDEX CONCURRENTLY`
+   / 有无意外的 `DROP TABLE`），**不要**据此判断绑定参数的值或 `WHERE` 的真值。
+2. 预览与真实执行不一致的三个已知来源：① `sa.text()` 绑定参数 → `NULL`；
+   ② `op.get_bind().execute()` 的运行时分支（如迁移 129 的孤儿计数 SELECT）；
+   ③ 与 §「include_object 白名单」同类的**重复打印**。
+3. **真正的验证是执行后的只读 SELECT**，不是预览。本次部署的验证清单见
+   [docs/ops/2026-12-06-release-record.md](../ops/2026-12-06-release-record.md) §2。
+
+## 22. pip-audit 的 `fix_versions` 要看「升级后」的，不是「当前版本」的
+
+2026-12-06 修 `filelock` 的 30 条新披露 CVE：先看 `pip-audit` 报的
+`fix_versions` 含 `4.2.12`，于是升到 4.2.12 —— **装上后 pip-audit 仍报 30 条**。
+
+根因：那个 `4.2.12` 是**当前版本（4.2.4）自身**的 fix 列表，被 4.2.12 自己的 30 条覆盖了。
+4.2.12 的 `fix_versions` 只有 `['4.3.0']`。升到 4.3.0 才归零。
+
+**判据与做法**：
+1. **升级后必须复扫**（`pip_audit --path .venv/Lib/site-packages`），
+   不要凭 `fix_versions` 挑版本就认为修好了 —— `fix_versions` 是「从**这个**版本看，
+   哪些版本能修**它已知的**漏洞」，不是「目标版本还有没有漏洞」。
+2. 同一漏洞编号在不同版本的 `fix_versions` 可能不同，逐版本看会得出错误结论。
+3. 上游披露是**时间敏感**的（记忆 `ci-requirements-lock-time-sensitive`）：
+   12-05 本机 pip-audit 是 183 包 0 漏洞，12-06 就变 30 条 —— **没碰 `requirements/*`
+   也会红**。别往上一次通过的记录上找原因。
+4. 传依赖升级不需要 `uv` 重生 lock：`check_requirements_lock` 的判据（2026-10-26 重写）
+   只判「`.txt` 声明的直接依赖是否被锁满足」，第 4 条明写「锁里多出的包（传递依赖）→
+   默认不判定」。hash 取自 PyPI 官方 JSON API（`https://pypi.org/pypi/<pkg>/<ver>/json`
+   的 `urls[].digests.sha256`）即可。
+
+## 23. `resolve_pg_tool` 在 Linux 上会选到 `/usr/bin/pg_dump`（PG 16），而 CI 已装 PG 18
+
+2026-12-06 CI run `47553089871` 的 `test` job 红在
+`test_backup_dump_exclude_extension.py::test_exclude_option_is_supported_by_installed_pg_dump`：
+`resolve_pg_tool('pg_dump')` 在 Linux 上解析到 `/usr/bin/pg_dump`（runner 预装的 **PG 16**），
+不支持 `--exclude-extension`（PG 17+ 才有）。
+
+而 CI 的 `test` job **已装 PG 18 client**（`.github/workflows/ci-cd.yml:119`，
+注释写明「pg_dump 必须与服务端同一个大版本」）——
+`resolve_pg_tool` 的 `_PG_BIN_CANDIDATE_GLOBS` 只覆盖 **Windows 绝对路径**
+（`C:\Program Files\PostgreSQL\*\bin` / `D:\PostgreSQL\bin` / `C:\PostgreSQL\bin`）
+加 `shutil.which()`，在 Linux 上落到 `/usr/bin/pg_dump`。
+
+**生产机不受影响**：`D:\PostgreSQL\bin\pg_dump.exe` = PostgreSQL 18.3（Windows 绝对路径命中）。
+
+**判据与做法**：
+1. 「本机/本环境工具能力」的断言要区分**生产路径**与**CI 路径**。本次把两者拆成两条：
+   环境探测（版本不足则 skip 并打出 `--version`）+ 生产硬断言（只在 Windows 跑）。
+2. 这不是孤例：任何「用 `resolve_pg_tool` 拿到的工具做能力断言」的测试在 Linux CI 上
+   都可能因 runner 预装版本而假红。**受影响的不只 pg_dump** ——
+   `test_restore_real_roundtrip` 这类真跑 dump/restore 的用例同样受版本影响
+   （2026-10-12 已因此让 CI 必红过一次，见 `ci-cd.yml:107-118` 的注释）。
+3. 根治要在 `_PG_BIN_CANDIDATE_GLOBS` 补 Linux 路径
+   （`/usr/lib/postgresql/*/bin`），属独立待办。
+
 ## 关联
 
 - 运维护栏（红线之外的第二道人防）在 `AGENTS.md` §6.1——**常驻**，动手前必看。
