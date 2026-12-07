@@ -21,6 +21,7 @@
     "inventory_degraded:bool",
     "month:int",
     "rows:array[0]",
+    "shipped_degraded:bool",
     "sku_date_index:object{}",
     "sku_summary:array[0]",
     "year:int"
