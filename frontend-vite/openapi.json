@@ -27649,6 +27649,11 @@
             "type": "boolean",
             "title": "Inventory Degraded",
             "default": false
+          },
+          "shipped_degraded": {
+            "type": "boolean",
+            "title": "Shipped Degraded",
+            "default": false
           }
         },
         "type": "object",

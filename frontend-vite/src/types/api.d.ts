@@ -1447,6 +1447,7 @@ export interface MonthlyAggregatedResponse {
   customer_totals?: Record<string, unknown>
   fifo_degraded?: boolean
   inventory_degraded?: boolean
+  shipped_degraded?: boolean
 }
 
 export interface MonthlyCalendarResponse {
