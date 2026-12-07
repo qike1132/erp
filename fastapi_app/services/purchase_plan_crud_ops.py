@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fastapi_app.core.exceptions import ConflictError
+from fastapi_app.core.exceptions import ConflictError, ServiceUnavailableError
 from fastapi_app.services.notification_service import StockEvent, publish_stock_event
 from fastapi_app.services.plan_utils import normalize_plan_date
 from fastapi_app.services.purchase_plan_common import (
@@ -224,12 +224,18 @@ async def _guard_detail_not_shipped_out(
     与改/删时的 FIFO 重分配（StockOut，按客户+产品、回看 12 个月）不是同一套口径，
     按它守卫会放过真正的重分配风险、也会因「别的客户生产过同产品」而误拦。
 
-    FIFO 降级时（查询超时/不可用）按 0 处理 —— 守卫宁可放过也不误拦，
-    真正的兜底是前端按 `shipped_degraded` 禁用入口。
+    FIFO 降级时（查询超时/不可用）判据不可信 —— 此时**拒绝**改删（503），不能放行：
+    放行等于把「查询挂了」当成「这行没出货」，已出清的行就能被改/删，重分配风险
+    正是本次要防的。前端 `shipped_degraded` 只覆盖「列表查询时已降级」这一种，
+    用户打开弹窗后才降级的情况只能靠这里兜住。
     """
-    shipped_fifo_map, _degraded = await _get_shipped_fifo_map_safe(
+    shipped_fifo_map, degraded = await _get_shipped_fifo_map_safe(
         db, [detail], {detail.plan_id: customer_name} if customer_name else None, plan_month,
     )
+    if degraded:
+        raise ServiceUnavailableError(
+            '出货数据暂时获取失败，无法确认该行是否已出清，请稍后重试。'
+        )
     shipped = shipped_fifo_map.get(detail.id, 0)
     if shipped >= detail.quantity:
         raise ConflictError(
@@ -267,7 +273,7 @@ async def update_detail(db: AsyncSession, detail_id: int, *, created_by: str='',
         await _validate_order_remaining(db, plan_month_row[1], [{'product_name': detail.product_name}], '无法增加数量')
 
     # 数量不得低于已出货量：放行会让 FIFO 把多出的出货挤到别的行，造成负「待出」
-    if new_quantity is not None and new_quantity < shipped_qty:
+    if new_quantity is not None and shipped_qty > 0 and new_quantity < shipped_qty:
         raise ValueError(
             f'数量不能低于已出货的 {shipped_qty} 件（当前计划 {detail.quantity} 件）'
         )

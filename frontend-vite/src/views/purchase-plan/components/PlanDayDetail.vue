@@ -30,7 +30,10 @@
             :class="{ 'sp-row-locked': isLocked(p) }"
           >
             <span class="sp-prod-name" :title="p.product">{{ p.product }}</span>
-            <span v-if="isLocked(p)" class="sp-lock-tag" :title="lockTip(p)">已出清·只读</span>
+            <!-- 降级时不能说「已出清」：该行可能根本没出货，只是判据查不到 -->
+            <span v-if="isLocked(p)" class="sp-lock-tag" :title="lockTip(p)">{{
+              shippedDegraded ? '暂不可操作' : '已出清·只读'
+            }}</span>
             <span class="sp-prod-dots" aria-hidden="true" />
             <span class="sp-prod-qty num">{{ fmt(p.qty) }}</span>
             <span class="sp-prod-st" :class="statusOf(p.status).cls">{{ statusOf(p.status).lbl }}</span>

@@ -68,6 +68,17 @@ class ItemsVersionConflict(ConflictError):  # noqa: N818  名称是任务契约�
         self.code = "ITEMS_VERSION_CONFLICT"
 
 
+class ServiceUnavailableError(AppError):
+    """依赖暂时不可用（503）：查询超时/降级导致某个判定无法完成。
+
+    与 500 的区别：这是**可重试**的暂时状态，不是缺陷。用于「判据不可信时宁可拒绝
+    也不能放行」的场景 —— 例如出货 FIFO 降级时无法确认某行是否已出清。
+    """
+
+    def __init__(self, message: str = "服务暂时不可用，请稍后重试"):
+        super().__init__(message=message, code="SERVICE_UNAVAILABLE", status_code=503)
+
+
 class InternalError(AppError):
     """服务器内部错误异常"""
 

@@ -21,7 +21,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from fastapi_app.core.exceptions import ConflictError
+from fastapi_app.core.exceptions import ConflictError, ServiceUnavailableError
 from fastapi_app.services import purchase_plan_crud_ops as ops
 from fastapi_app.shared_models import PurchasePlanDetail
 
@@ -154,6 +154,47 @@ class TestUpdateDetailGuard:
             await _run_update(d, shipped_qty=100, remark='改个备注')
 
 
+class TestGuardOnFifoDegraded:
+    """FIFO 降级时判据不可信 —— 必须**拒绝**而非放行（OCR 评审 High）。
+
+    放行等于把「查询挂了」当成「这行没出货」，已出清的行就能被改/删，
+    而重分配风险正是本次要防的。前端 shipped_degraded 只覆盖「列表查询时已降级」，
+    用户打开弹窗后才降级的情况只能靠后端兜住。
+    """
+
+    async def test_update_rejects_when_fifo_degraded(self):
+        d = _detail(quantity=100)
+        db = AsyncMock()
+        with (
+            patch.object(ops, '_get_shipped_fifo_map_safe',
+                         AsyncMock(return_value=({}, True))),
+            patch.object(ops, '_schedule_post_commit', lambda _db, _cb: None),
+        ):
+            db.execute = AsyncMock(side_effect=[_Scalars(d), _First(_plan_row())])
+            with pytest.raises(ServiceUnavailableError) as exc:
+                await ops.update_detail(db, d.id, quantity=50)
+
+        assert '出货数据' in str(exc.value)
+
+    async def test_delete_rejects_when_fifo_degraded(self):
+        d = _detail(quantity=100)
+        recorder = _RecordingDelete()
+        db = AsyncMock()
+        db.delete = recorder
+        with (
+            patch.object(ops, '_get_shipped_fifo_map_safe',
+                         AsyncMock(return_value=({}, True))),
+            patch.object(ops, '_schedule_post_commit', lambda _db, _cb: None),
+        ):
+            db.execute = AsyncMock(side_effect=[
+                _Scalars(d), _First(('2026-04', '客户甲')),
+            ])
+            with pytest.raises(ServiceUnavailableError):
+                await ops.delete_detail(db, d.id)
+
+        assert recorder.deleted == [], 'FIFO 降级时不得删除（判据不可信）'
+
+
 class TestDeleteDetailGuard:
     async def test_rejects_when_fully_shipped(self):
         """已出清 → 409，且不得删除。"""
@@ -168,7 +209,7 @@ class TestDeleteDetailGuard:
             patch.object(ops, '_schedule_post_commit', lambda _db, _cb: None),
         ):
             db.execute = AsyncMock(side_effect=[
-                _Scalars(d), _First((d.plan_id, '2026-04')),
+                _Scalars(d), _First(('2026-04', '客户甲')),
             ])
             with pytest.raises(ConflictError):
                 await ops.delete_detail(db, d.id)
@@ -190,7 +231,7 @@ class TestDeleteDetailGuard:
             patch.object(ops, '_schedule_post_commit', lambda _db, _cb: None),
         ):
             db.execute = AsyncMock(side_effect=[
-                _Scalars(d), _First((d.plan_id, '2026-04')),
+                _Scalars(d), _First(('2026-04', '客户甲')),
             ])
             await ops.delete_detail(db, d.id)
 
@@ -211,7 +252,7 @@ class TestDeleteDetailGuard:
             patch.object(ops, '_schedule_post_commit', lambda _db, _cb: None),
         ):
             db.execute = AsyncMock(side_effect=[
-                _Scalars(d), _First((d.plan_id, '2026-04')),
+                _Scalars(d), _First(('2026-04', '客户甲')),
             ])
             await ops.delete_detail(db, d.id)
 

@@ -14,7 +14,7 @@ from datetime import date, datetime
 
 import pytest
 
-from fastapi_app.core.exceptions import ConflictError
+from fastapi_app.core.exceptions import ConflictError, ServiceUnavailableError
 from fastapi_app.services import purchase_plan_shipment
 from fastapi_app.services.purchase_plan_crud_ops import update_detail
 from fastapi_app.services.purchase_plan_queries import get_plan_detail
@@ -119,7 +119,12 @@ async def test_edit_response_matches_plan_detail_read_path(async_db_session):
 
 
 async def test_degraded_fifo_is_flagged_and_cache_not_echoed(async_db_session, monkeypatch):
-    """FIFO 查询不可用：置 fifo_degraded，且绝不把缓存列（999）当实时值返回。"""
+    """FIFO 查询不可用：**拒绝操作**（503），绝不把缓存列（999）当实时值返回。
+
+    2026-12-07 状态守卫收紧后的契约：降级时判据不可信，若放行等于把「查询挂了」
+    当成「这行没出货」，已出清的行就能被改/删 —— 而重分配风险正是守卫要防的。
+    故降级一律 503 拒绝，响应里自然也不会出现冒充实时值的缓存列。
+    """
     db = async_db_session
     _plan, _d1, d2 = await _mk_plan_with_two_details(db, shipped_total=15)
 
@@ -128,11 +133,8 @@ async def test_degraded_fifo_is_flagged_and_cache_not_echoed(async_db_session, m
 
     monkeypatch.setattr(purchase_plan_shipment, '_get_shipped_fifo_map', _unavailable)
 
-    res = await update_detail(db, d2.id, remark='降级场景')
-
-    assert res['fifo_degraded'] is True
-    assert res['shipped_qty'] != 999
-    assert res['shipped_qty'] == 0
+    with pytest.raises(ServiceUnavailableError, match='出货数据'):
+        await update_detail(db, d2.id, remark='降级场景')
 
 
 async def test_missing_detail_still_raises(async_db_session):

@@ -82,6 +82,21 @@ describe('PlanDayDetail 编辑/删除入口', () => {
     expect(btns.every(b => (b.element as HTMLButtonElement).disabled)).toBe(true)
   })
 
+  it('出货量降级 → 锁标不谎称「已出清」（该行可能根本没出货）', () => {
+    const w = mountDetail({ shippedDegraded: true, groups: [group({ qty: 100, shipped_qty: 0 })] })
+    const tag = w.find('.sp-lock-tag')
+
+    expect(tag.exists()).toBe(true)
+    expect(tag.text()).not.toContain('已出清')
+    expect(tag.text()).toContain('暂不可操作')
+  })
+
+  it('未降级且已出清 → 锁标才显示「已出清」', () => {
+    const w = mountDetail({ groups: [group({ qty: 100, shipped_qty: 100, status: 'completed' })] })
+
+    expect(w.find('.sp-lock-tag').text()).toContain('已出清')
+  })
+
   it('判据是 shipped_qty 而非 status：生产量满但没出货 → 仍可编辑', () => {
     // status=completed 来自生产量；出货量为 0 时该行其实还能改
     const w = mountDetail({ groups: [group({ qty: 100, shipped_qty: 0, status: 'completed' })] })

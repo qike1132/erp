@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from fastapi_app.core.exceptions import ConflictError
+from fastapi_app.core.exceptions import ConflictError, ServiceUnavailableError
 
 
 class TestDetailGuardStatusCodes:
@@ -67,3 +67,28 @@ class TestDetailGuardStatusCodes:
 
         assert resp.status_code == 200
         assert resp.json()['success'] is True
+
+    @pytest.mark.asyncio
+    async def test_fifo_degraded_returns_503(self, client):
+        """出货 FIFO 降级 → 503（判据不可信，拒绝而非放行）。
+
+        前端按 503 提示「稍后重试」并保留草稿，与 409（刷新列表）区分。
+        """
+        with patch('fastapi_app.api.v1.endpoints.purchase_plan.purchase_plan_service') as svc:
+            svc.update_detail = AsyncMock(
+                side_effect=ServiceUnavailableError('出货数据暂时获取失败，无法确认该行是否已出清，请稍后重试。')
+            )
+            resp = await client.put('/api/v1/plans/details/1', json={'quantity': 50})
+
+        assert resp.status_code == 503
+        assert '出货数据' in resp.json()['detail']
+
+    @pytest.mark.asyncio
+    async def test_fifo_degraded_delete_returns_503(self, client):
+        with patch('fastapi_app.api.v1.endpoints.purchase_plan.purchase_plan_service') as svc:
+            svc.delete_detail = AsyncMock(
+                side_effect=ServiceUnavailableError('出货数据暂时获取失败，无法确认该行是否已出清，请稍后重试。')
+            )
+            resp = await client.delete('/api/v1/plans/details/1')
+
+        assert resp.status_code == 503
