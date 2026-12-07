@@ -41,8 +41,11 @@ export function usePurchasePlanData(y: Ref<number>, m: Ref<number>) {
   // 审计 #4：FIFO 生产量分配降级时后端返回全 0 的已生产/待生产 —— 与库存降级同理，
   // 不显式告警就会被当成「这个月真的一件都没生产」
   const fifoDegraded = computed(() => d.value?.fifo_degraded === true);
+  // 出货量降级：状态守卫判据（shipped_qty）不可信。此时必须禁用编辑/删除入口，
+  // 否则「查询挂了 → 映射为空 → 按 0 判」会被当成「这行没出货」而放开改删。
+  const shippedDegraded = computed(() => d.value?.shipped_degraded === true);
 
   // isPlaceholderData：keepPreviousData 窗口期（切月后新数据未到、旧月数据仍挂着）。
   // 页面据此显示骨架，避免旧月数字顶着新月份头渲染或闪假空态。
-  return { d, isLoading, isFetching, isError, isPlaceholderData, refetch, rows, skuSummary, skuDateIndex, customers, inventoryDegraded, fifoDegraded };
+  return { d, isLoading, isFetching, isError, isPlaceholderData, refetch, rows, skuSummary, skuDateIndex, customers, inventoryDegraded, fifoDegraded, shippedDegraded };
 }

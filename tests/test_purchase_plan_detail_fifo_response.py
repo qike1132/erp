@@ -14,6 +14,7 @@ from datetime import date, datetime
 
 import pytest
 
+from fastapi_app.core.exceptions import ConflictError
 from fastapi_app.services import purchase_plan_shipment
 from fastapi_app.services.purchase_plan_crud_ops import update_detail
 from fastapi_app.services.purchase_plan_queries import get_plan_detail
@@ -71,16 +72,37 @@ async def test_edit_response_uses_fifo_not_cache_column(async_db_session):
 
 
 async def test_edit_response_allocation_follows_new_quantity(async_db_session):
-    """把首批 10 改成 4 → 出货 15 的分配当场变成 4/11，响应不能还是旧分配。"""
+    """把首批 10 改成 4 → 出货 3 的分配当场重算，响应不能还是旧分配。
+
+    2026-12-07 加状态守卫后，本用例必须避开两条守卫才能测到它要测的东西：
+      - 已出清守卫：出货 >= 数量 → 409。故出货量取 3（< 10，未出清）
+      - 数量下限守卫：新数量 >= 已出货量。故 4 >= 3
+    守卫拦下的用例测不到「分配跟随新数量」，故本用例在两条边界之内取值；
+    本用例的意图（FIFO 响应口径）完全保留。
+    """
     db = async_db_session
-    _plan, d1, _d2 = await _mk_plan_with_two_details(db, shipped_total=15)
+    _plan, d1, _d2 = await _mk_plan_with_two_details(db, shipped_total=3)
 
     res = await update_detail(db, d1.id, quantity=4)
 
     assert res['quantity'] == 4
-    assert res['shipped_qty'] == 4
-    assert res['remaining_qty'] == 0
+    # 出货 3 件全部落在首批 → 改数量后分配仍是 3，剩余从 7 变 1
+    assert res['shipped_qty'] == 3
+    assert res['remaining_qty'] == 1
     assert res['fifo_degraded'] is False
+
+
+async def test_fully_shipped_detail_is_rejected_by_guard(async_db_session):
+    """已出清的行改数量 → 409（2026-12-07 新增守卫的端到端验证）。
+
+    与上一条同构但出货量拉满：首批 10 件被出货 15 填满 → 守卫拒绝。
+    守卫判据是**出货量**（FIFO 实时分配），不是主单 status、也不是生产量。
+    """
+    db = async_db_session
+    _plan, d1, _d2 = await _mk_plan_with_two_details(db, shipped_total=15)
+
+    with pytest.raises(ConflictError, match='已出清'):
+        await update_detail(db, d1.id, quantity=4)
 
 
 async def test_edit_response_matches_plan_detail_read_path(async_db_session):

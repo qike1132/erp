@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>/purchase-plan 明细行编辑/删除 · 现状 vs 改后 对比稿</title>
+<style>
+  :root {
+    --color-primary-50: #eff6ff;
+    --color-primary-100: #dbeafe;
+    --color-primary-600: #2563eb;
+    --color-primary-700: #1d4ed8;
+    --color-heading: #0f172a;
+    --color-text: #344054;
+    --color-text-secondary: #475569;
+    --color-text-muted: #8c96ad;
+    --color-border: #d0d5dd;
+    --color-border-light: #e2e8f0;
+    --color-success-600: #16a34a;
+    --color-warning-50: #fffbeb;
+    --color-warning-600: #d97706;
+    --color-warning-700: #b45309;
+    --color-danger-50: #fef2f2;
+    --color-danger-600: #dc2626;
+    --color-danger-700: #b91c1c;
+    --color-slate-100: #f1f5f9;
+    --color-slate-400: #94a3b8;
+    --radius-md: 14px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px 32px 80px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 14px;
+    color: var(--color-text);
+    background: #f8fafc;
+    line-height: 1.6;
+  }
+  h1 { font-size: 22px; margin: 0 0 4px; color: var(--color-heading); }
+  .sub { color: var(--color-text-muted); font-size: 13px; margin-bottom: 24px; }
+  h2 { font-size: 16px; margin: 32px 0 10px; color: var(--color-heading); }
+  h3 { font-size: 14px; margin: 20px 0 8px; color: var(--color-heading); }
+  code { background: var(--color-slate-100); padding: 1px 5px; border-radius: 4px; font-size: 12px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+
+  /* 顶部场景切换 */
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 20px; position: sticky; top: 0; background: #f8fafc; padding: 12px 0; z-index: 20; border-bottom: 1px solid var(--color-border-light); }
+  .tab { padding: 8px 14px; border: 1px solid var(--color-border); border-radius: 9px; background: #fff; cursor: pointer; font-size: 13px; font-weight: 700; color: var(--color-heading); font-family: inherit; }
+  .tab:hover { background: var(--color-primary-50); color: var(--color-primary-600); }
+  .tab.on { background: var(--color-primary-100); color: var(--color-primary-700); border-color: var(--color-primary-600); }
+  .tab-note { font-size: 12px; color: var(--color-text-muted); align-self: center; margin-left: 4px; }
+
+  /* 左右对比 */
+  .cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
+  @media (max-width: 1100px) { .cmp { grid-template-columns: 1fr; } }
+  .col-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .badge { font-size: 11px; font-weight: 800; padding: 3px 9px; border-radius: 999px; letter-spacing: .3px; }
+  .badge-now { background: var(--color-slate-100); color: var(--color-text-secondary); border: 1px solid var(--color-border); }
+  .badge-new { background: var(--color-primary-100); color: var(--color-primary-700); border: 1px solid var(--color-primary-600); }
+  .col-title { font-weight: 800; color: var(--color-heading); }
+
+  /* 模拟页面右栏「当日明细」 */
+  .panel { background: #fff; border: 1px solid var(--color-border-light); border-radius: var(--radius-md); box-shadow: 0 1px 3px rgba(0,0,0,.04), 0 4px 12px rgba(0,0,0,.06); overflow: hidden; }
+  .detail-head { padding: 12px 16px; border-bottom: 1px solid var(--color-border-light); }
+  .detail-title { font-size: 14px; font-weight: 800; color: var(--color-heading); }
+  .detail-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; font-size: 12px; color: var(--color-text-muted); }
+  .detail-meta i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; opacity: .5; }
+  .detail-meta b { font-weight: 800; color: var(--color-text-secondary); }
+  .groups { max-height: 460px; overflow-y: auto; }
+  .group { padding: 10px 16px 12px; border-bottom: 1px solid var(--color-border-light); }
+  .group:last-child { border-bottom: none; }
+  .group-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+  .group-dot { align-self: center; width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+  .group-name { flex: 1; min-width: 0; font-size: 12px; font-weight: 800; color: var(--color-primary-700); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .group-qty { flex-shrink: 0; font-size: 12px; font-weight: 800; color: var(--color-text-secondary); }
+  .group-bar { height: 4px; margin-bottom: 7px; background: var(--color-slate-100); overflow: hidden; }
+  .group-bar i { display: block; height: 100%; }
+  .prod-list { list-style: none; margin: 0; padding: 0; }
+  .prod-row { display: flex; align-items: baseline; gap: 6px; padding: 5px 0; font-size: 12px; }
+  .prod-name { flex: 0 1 auto; min-width: 0; color: var(--color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
+  .prod-dots { flex: 1 1 auto; min-width: 8px; align-self: center; border-bottom: 1px dotted #e4e7ed; }
+  .prod-qty { flex-shrink: 0; font-weight: 700; color: var(--color-heading); font-variant-numeric: tabular-nums; }
+  .prod-st { flex-shrink: 0; width: 34px; text-align: right; font-size: 12px; font-weight: 600; }
+  .st-ok { color: var(--color-success-600); }
+  .st-part { color: var(--color-warning-600); }
+  .st-wait { color: var(--color-warning-600); }
+
+  /* 新增：行内操作 */
+  .row-acts { flex-shrink: 0; display: inline-flex; gap: 2px; margin-left: 4px; }
+  .act { padding: 2px 7px; border: 1px solid var(--color-border); border-radius: 6px; background: #fff; font-size: 11px; font-weight: 700; cursor: pointer; color: var(--color-text-secondary); font-family: inherit; line-height: 1.5; }
+  .act:hover { background: var(--color-primary-50); color: var(--color-primary-600); border-color: var(--color-primary-600); }
+  .act-danger:hover { background: var(--color-danger-50); color: var(--color-danger-600); border-color: var(--color-danger-600); }
+  .act[disabled] { opacity: .38; cursor: not-allowed; background: #fff; color: var(--color-text-muted); border-color: var(--color-border-light); }
+
+  /* 已出货行：只读标记 */
+  .prod-row.locked { background: linear-gradient(90deg, transparent, var(--color-slate-100) 60%); border-radius: 4px; padding-left: 4px; padding-right: 4px; }
+  .lock-tag { flex-shrink: 0; font-size: 10px; font-weight: 800; color: var(--color-text-muted); border: 1px solid var(--color-border); border-radius: 4px; padding: 0 4px; }
+
+  .empty-hint { padding: 26px 16px; text-align: center; color: var(--color-text-muted); font-size: 12px; }
+  .ro-note { margin-top: 10px; font-size: 12px; color: var(--color-text-muted); }
+
+  /* 说明块 */
+  .spec { background: #fff; border: 1px solid var(--color-border-light); border-radius: 10px; padding: 14px 18px; margin-top: 12px; }
+  .spec h4 { margin: 0 0 8px; font-size: 13px; color: var(--color-heading); }
+  .spec ol, .spec ul { margin: 0; padding-left: 20px; font-size: 13px; }
+  .spec li { margin: 3px 0; }
+  .kv { display: grid; grid-template-columns: 96px 1fr; gap: 4px 12px; font-size: 13px; }
+  .kv dt { color: var(--color-text-muted); }
+  .kv dd { margin: 0; }
+
+  /* 弹窗 */
+  .mask { position: fixed; inset: 0; background: rgba(15,23,42,.45); display: none; align-items: center; justify-content: center; z-index: 100; padding: 20px; }
+  .mask.open { display: flex; }
+  .dlg { background: #fff; border-radius: 16px; box-shadow: 0 20px 50px rgba(15,23,42,.25); width: 100%; max-width: 460px; overflow: hidden; }
+  .dlg-head { padding: 16px 20px 12px; border-bottom: 1px solid var(--color-border-light); }
+  .dlg-title { font-size: 15px; font-weight: 800; color: var(--color-heading); }
+  .dlg-sub { font-size: 12px; color: var(--color-text-muted); margin-top: 3px; }
+  .dlg-body { padding: 16px 20px; }
+  .field { margin-bottom: 14px; }
+  .field label { display: block; font-size: 12px; font-weight: 700; color: var(--color-text-secondary); margin-bottom: 5px; }
+  .field input, .field textarea { width: 100%; padding: 8px 11px; border: 1px solid var(--color-border); border-radius: 8px; font-size: 14px; font-family: inherit; color: var(--color-text); }
+  .field input:focus, .field textarea:focus { outline: 2px solid var(--color-primary-100); border-color: var(--color-primary-600); }
+  .field input[readonly] { background: var(--color-slate-100); color: var(--color-text-muted); }
+  .field .hint { font-size: 11px; color: var(--color-text-muted); margin-top: 4px; }
+  .field .err { font-size: 12px; color: var(--color-danger-600); margin-top: 5px; font-weight: 600; display: none; }
+  .field.invalid input { border-color: var(--color-danger-600); }
+  .field.invalid .err { display: block; }
+  .ro-line { font-size: 12px; color: var(--color-text-muted); background: var(--color-slate-100); border-radius: 8px; padding: 8px 11px; }
+  .warn-box { background: var(--color-warning-50); color: var(--color-warning-700); border: 1px solid #fde68a; border-radius: 8px; padding: 10px 12px; font-size: 12px; font-weight: 600; margin-bottom: 14px; }
+  .dlg-foot { padding: 12px 20px 16px; display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--color-border-light); }
+  .btn { padding: 8px 16px; border-radius: 8px; font-size: 14px; font-weight: 700; cursor: pointer; font-family: inherit; border: 1px solid var(--color-border); background: #fff; color: var(--color-text); }
+  .btn:hover { background: var(--color-slate-100); }
+  .btn-primary { background: var(--color-primary-600); border-color: var(--color-primary-600); color: #fff; }
+  .btn-primary:hover { background: var(--color-primary-700); }
+  .btn-danger { background: var(--color-danger-600); border-color: var(--color-danger-600); color: #fff; }
+  .btn-danger:hover { background: var(--color-danger-700); }
+  .btn[disabled] { opacity: .5; cursor: not-allowed; }
+
+  /* toast */
+  .toast-wrap { position: fixed; top: 18px; right: 18px; z-index: 200; display: flex; flex-direction: column; gap: 8px; }
+  .toast { padding: 10px 14px; border-radius: 9px; font-size: 13px; font-weight: 600; color: #fff; box-shadow: 0 8px 24px rgba(15,23,42,.18); max-width: 340px; }
+  .toast.ok { background: var(--color-success-600); }
+  .toast.err { background: var(--color-danger-600); }
+  .toast.warn { background: var(--color-warning-600); }
+
+  .callout { border-left: 3px solid var(--color-primary-600); background: var(--color-primary-50); padding: 10px 14px; border-radius: 0 8px 8px 0; font-size: 13px; margin: 12px 0; }
+  .callout-warn { border-left-color: var(--color-warning-600); background: var(--color-warning-50); }
+  .rule { height: 1px; background: var(--color-border-light); margin: 28px 0; border: 0; }
+</style>
+</head>
+<body>
+
+<h1>/purchase-plan 明细行编辑 / 删除 · 对比稿</h1>
+<div class="sub">
+  范围：<b>明细行</b>（<code>purchase_plan_details</code> 一行 = 某客户某产品某天）· 加<b>状态守卫</b> · <b>只删单条明细</b>（不做主单删除）<br>
+  本稿为可点击交互演示，数据为假数据。确认后再写代码。
+</div>
+
+<div class="tabs">
+  <button class="tab on" data-scene="list">① 明细列表（现状 vs 改后）</button>
+  <button class="tab" data-scene="edit">② 编辑弹窗</button>
+  <button class="tab" data-scene="del">③ 删除二次确认</button>
+  <button class="tab" data-scene="guard">④ 状态守卫拒绝</button>
+  <button class="tab" data-scene="err">⑤ 失败 / 并发提示</button>
+  <span class="tab-note">← 点按钮切换场景，或直接点右栏里的按钮</span>
+</div>
+
+<!-- ============ 场景 ①：列表 ============ -->
+<section data-panel="list">
+  <div class="cmp">
+    <!-- 现状 -->
+    <div>
+      <div class="col-head"><span class="badge badge-now">现状</span><span class="col-title">当日明细：纯展示，无任何操作入口</span></div>
+      <div class="panel">
+        <div class="detail-head">
+          <div class="detail-title">12月8日 明细</div>
+          <div class="detail-meta"><span>合计 <b>1,850</b> 件</span><i></i><span><b>2</b> 家客户</span><i></i><span><b>4</b> 个产品</span></div>
+        </div>
+        <div class="groups" id="nowGroups"></div>
+      </div>
+      <div class="ro-note">代码依据：<code>PlanDayDetail.vue:26-31</code> — <code>sp-prod-row</code> 只有名称 / 数量 / 状态，无按钮。全仓 <code>planApi.update/delete/updateDetail/deleteDetail</code> <b>零调用方</b>。</div>
+    </div>
+
+    <!-- 改后 -->
+    <div>
+      <div class="col-head"><span class="badge badge-new">改后</span><span class="col-title">每行加「编辑」「删除」；已出货行只读</span></div>
+      <div class="panel">
+        <div class="detail-head">
+          <div class="detail-title">12月8日 明细</div>
+          <div class="detail-meta"><span>合计 <b id="sumQty">1,850</b> 件</span><i></i><span><b>2</b> 家客户</span><i></i><span><b id="rowCnt">4</b> 个产品</span></div>
+        </div>
+        <div class="groups" id="newGroups"></div>
+      </div>
+      <div class="ro-note">
+        <b>可编辑</b>：未出货 / 部分出货（数量可改，日期可改）。<br>
+        <b>只读</b>：该行已出清（<code>shipped ≥ quantity</code>）→ 按钮置灰 + 「已出清」锁标，悬停提示原因。<br>
+        <b>权限</b>：无 <code>production_plan_manage</code> 的用户<b>整列不渲染</b>（不是置灰），与页面现有 <code>canManage</code> 同口径。
+      </div>
+    </div>
+  </div>
+
+  <div class="spec">
+    <h4>交互说明 · 列表</h4>
+    <ol>
+      <li><b>进入编辑</b>：点行尾「编辑」→ 弹出编辑弹窗（场景②），该行高亮。<b>不做行内编辑</b>——日期需要跨月校验反馈，弹窗更清楚。</li>
+      <li><b>进入删除</b>：点行尾「删除」→ 弹出二次确认（场景③）。</li>
+      <li><b>已出清行</b>：两个按钮 <code>disabled</code>，鼠标悬停 <code>title</code> 提示「该行已出清，不能修改或删除」。</li>
+      <li><b>保存 / 删除成功后</b>：整块 <code>invalidateQueries(['pp-agg'])</code> 重新拉聚合（月历格子、合计、KPI、SKU 表同步刷新），<b>不本地乐观更新</b>——FIFO 重分配会改到别的行，只有重新拉才不会显示假数字。</li>
+      <li><b>数据来源</b>：<code>detail_id</code> 需后端补进 <code>sku_date_index</code>（当前该索引按「客户|产品」聚合、<b>不带 detail_id</b>，见 <code>purchase_plan_queries.py:471-480</code>）。</li>
+    </ol>
+  </div>
+</section>
+
+<!-- ============ 场景 ②：编辑弹窗 ============ -->
+<section data-panel="edit" hidden>
+  <div class="cmp">
+    <div>
+      <div class="col-head"><span class="badge badge-now">现状</span><span class="col-title">没有编辑入口</span></div>
+      <div class="panel"><div class="empty-hint">当前页面不存在编辑弹窗。<br>后端 <code>PUT /api/v1/plans/details/{detail_id}</code> 已可用（<code>purchase_plan.py:198-214</code>），只是没有 UI。</div></div>
+      <div class="ro-note">要改只能直接调 API。</div>
+    </div>
+    <div>
+      <div class="col-head"><span class="badge badge-new">改后</span><span class="col-title">编辑弹窗（日期 + 数量 + 备注）</span></div>
+      <div class="panel" style="padding:0">
+        <div class="dlg" style="max-width:none;box-shadow:none;border-radius:0">
+          <div class="dlg-head">
+            <div class="dlg-title">编辑计划明细</div>
+            <div class="dlg-sub">客户：华东制衣 · 产品：男款风衣（69码 6901234567890）</div>
+          </div>
+          <div class="dlg-body">
+            <div class="ro-line" style="margin-bottom:14px">主单月份 <b>2026-12</b>（日期只能选本月，跨月会被后端拒绝）</div>
+            <div class="field" id="fDate">
+              <label for="iDate">计划日期</label>
+              <input type="date" id="iDate" value="2026-12-08" min="2026-12-01" max="2026-12-31">
+              <div class="hint">改期会重算该客户该产品的 FIFO 出货分配</div>
+              <div class="err">日期必须落在主单月份 2026-12 内</div>
+            </div>
+            <div class="field" id="fQty">
+              <label for="iQty">计划数量</label>
+              <input type="number" id="iQty" value="500" min="1" max="999999" step="1">
+              <div class="hint">已出货 <b>120</b> 件 → 数量<b>不能低于 120</b>；增加数量需该客户该产品有订单余量</div>
+              <div class="err" id="qtyErr">数量不能低于已出货的 120 件</div>
+            </div>
+            <div class="field" style="margin-bottom:0">
+              <label for="iRemark">备注</label>
+              <textarea id="iRemark" rows="2" placeholder="选填">急单，优先排产</textarea>
+            </div>
+          </div>
+          <div class="dlg-foot">
+            <button class="btn" id="editCancel">取消</button>
+            <button class="btn btn-primary" id="editSave">保存</button>
+          </div>
+        </div>
+      </div>
+      <div class="ro-note">试：把数量改成 <b>50</b>（低于已出货 120）→ 出现红字拦截；把日期改成 <b>2026-11-30</b> → 跨月拦截。两者都是<b>前端预校验</b>，后端同样会拦。</div>
+    </div>
+  </div>
+
+  <div class="spec">
+    <h4>交互说明 · 编辑</h4>
+    <dl class="kv">
+      <dt>进入</dt><dd>点行尾「编辑」，弹窗预填当前值；期间背景遮罩，不可操作列表。</dd>
+      <dt>保存</dt><dd>点「保存」→ 按钮转 <code>loading</code> 并禁用 → <code>PUT /api/v1/plans/details/{detail_id}</code> → 成功后<b>关弹窗 + 刷新整页聚合 + 绿 toast「明细已更新」</b>。</dd>
+      <dt>取消</dt><dd>点「取消」/ 遮罩 / <code>Esc</code> → 直接关闭，<b>不落库、不刷新</b>，列表保持原样（无回退动作，因为没改过任何东西）。</dd>
+      <dt>有改动时取消</dt><dd>若表单已被改动，关闭前<b>不再二次确认</b>（改动量小、无破坏性）；保持与页面现有「导入失败草稿留在表单里」相反的取舍——这里草稿无价值，误关重开成本低。</dd>
+      <dt>失败</dt><dd>见场景⑤：<b>弹窗不关</b>、草稿保留、红 toast 显示后端中文原因。</dd>
+      <dt>并发</dt><dd>计划侧<b>无乐观锁</b>（表无 version 字段）→ 本次<b>不加</b>。前端只做弱保护：保存中禁用按钮，防连点。冲突靠后端业务校验兜底（如订单余量）。</dd>
+    </dl>
+  </div>
+</section>
+
+<!-- ============ 场景 ③：删除确认 ============ -->
+<section data-panel="del" hidden>
+  <div class="cmp">
+    <div>
+      <div class="col-head"><span class="badge badge-now">现状</span><span class="col-title">没有删除入口</span></div>
+      <div class="panel"><div class="empty-hint">当前页面不存在删除入口。<br>后端 <code>DELETE /api/v1/plans/details/{detail_id}</code> 已可用（<code>purchase_plan.py:216-230</code>）。</div></div>
+    </div>
+    <div>
+      <div class="col-head"><span class="badge badge-new">改后</span><span class="col-title">删除二次确认</span></div>
+      <div class="panel" style="padding:0">
+        <div class="dlg" style="max-width:none;box-shadow:none;border-radius:0">
+          <div class="dlg-head">
+            <div class="dlg-title">删除这条计划明细？</div>
+            <div class="dlg-sub">此操作<b>不可撤销</b></div>
+          </div>
+          <div class="dlg-body">
+            <div class="ro-line" style="margin-bottom:12px">
+              客户 <b>华东制衣</b> · 产品 <b>男款风衣</b><br>
+              日期 <b>2026-12-08</b> · 数量 <b>500</b> 件（已出货 120）
+            </div>
+            <div class="warn-box">
+              删除后无法恢复。若该客户该产品当日还有其它计划行，原本分配到本行的 120 件出货会<b>自动改分配到那些行</b>（FIFO 按日期重排），其它行的「已出 / 待出」数字会变化。
+            </div>
+            <div class="field" style="margin-bottom:0">
+              <label for="iConfirm">确认请输入 <code>删除</code></label>
+              <input type="text" id="iConfirm" placeholder="删除" autocomplete="off">
+              <div class="hint">防误触：输入后「确认删除」才可点</div>
+            </div>
+          </div>
+          <div class="dlg-foot">
+            <button class="btn" id="delCancel">取消</button>
+            <button class="btn btn-danger" id="delOk" disabled>确认删除</button>
+          </div>
+        </div>
+      </div>
+      <div class="ro-note">试：在输入框打「删除」→ 红色按钮可点。</div>
+    </div>
+  </div>
+
+  <div class="spec">
+    <h4>交互说明 · 删除</h4>
+    <dl class="kv">
+      <dt>范围</dt><dd><b>只删单条明细</b>（<code>purchase_plan_details</code> 一行）。<b>不做主单删除</b>——主单删除会连带删该客户当月全部明细，风险高，按你的要求排除。</dd>
+      <dt>二次确认</dt><dd>必须<b>手输「删除」</b>才可点确认按钮（不是只有「确定/取消」）。因为删除<b>硬删、不可恢复</b>，且会静默改变其它行的出货分配。</dd>
+      <dt>取消</dt><dd>点「取消」/ 遮罩 / <code>Esc</code> → 关闭，不发请求。</dd>
+      <dt>成功后</dt><dd>关弹窗 → <code>invalidateQueries(['pp-agg'])</code> → 绿 toast「明细已删除」。<b>不本地删除行</b>（FIFO 会重分配，必须重拉）。</dd>
+      <dt>主单变空</dt><dd>若删的是主单下<b>最后一条</b>明细：主单保留为空壳（<code>delete_detail</code> 不动主单，<code>purchase_plan_crud_ops.py:268-283</code>），月历该日格子消失。<b>不做自动清主单</b>——需你另行确认是否要。</dd>
+    </dl>
+  </div>
+</section>
+
+<!-- ============ 场景 ④：状态守卫 ============ -->
+<section data-panel="guard" hidden>
+  <div class="callout callout-warn">
+    <b>这是本次唯一的后端行为变更（收紧）</b>：现网 <code>update_detail</code> / <code>delete_detail</code> <b>完全不读 status</b>（<code>purchase_plan_crud_ops.py:211-283</code>），已出清的行也能改能删。加守卫后会被拦住。
+  </div>
+  <div class="cmp">
+    <div>
+      <div class="col-head"><span class="badge badge-now">现状</span><span class="col-title">无守卫：已出清也能改 / 删</span></div>
+      <div class="panel"><div class="empty-hint" style="text-align:left;padding:18px 16px">
+        现网行为（<code>update_detail</code> / <code>delete_detail</code> 无状态判断）：<br><br>
+        • 已出清 500/500 的行 → <b>仍可改成 50 件</b>，或<b>直接删掉</b><br>
+        • 删掉后那 500 件出货<b>静默改分配</b>到同客户同产品的其它计划行<br>
+        • 不丢数据，但其它行「已出 / 待出」数字<b>无声变化</b>，用户看不出来<br><br>
+        <span style="color:var(--color-danger-600);font-weight:700">→ 这是当前实现的口径缺口。</span>
+      </div></div>
+    </div>
+    <div>
+      <div class="col-head"><span class="badge badge-new">改后</span><span class="col-title">已出清 → 前后端双拦</span></div>
+      <div class="panel"><div class="empty-hint" style="text-align:left;padding:18px 16px">
+        <b>前端</b>：已出清行按钮 <code>disabled</code> + 锁标，悬停提示。<br><br>
+        <b>后端</b>（<code>update_detail</code> / <code>delete_detail</code> 开头加守卫）：<br>
+        <div style="margin:8px 0;padding:10px 12px;background:var(--color-slate-100);border-radius:8px;font-size:12px">
+          该行已出货 <b>500</b> 件，已出清，不能修改或删除。<br>如需调整请先撤销对应出货单。
+        </div>
+        返回 <b>409 Conflict</b>，前端红 toast 显示该文案。<br><br>
+        <b>为什么用 409 而不是 400</b>：这是「当前状态不允许该操作」，不是参数错误；与采购单 <code>ITEMS_VERSION_CONFLICT</code> 409 同类，前端可统一按「刷新重试」处理。
+      </div></div>
+    </div>
+  </div>
+
+  <div class="spec">
+    <h4>守卫判定口径（需你确认）</h4>
+    <ul>
+      <li><b>判定依据</b>：<b>该明细行的实时 FIFO 已出货量 ≥ 计划数量</b>（即 <code>shipment_status == 'completed'</code>），<b>不是</b>主单 <code>status</code> 字段——主单 status 是出货 recalc 推算的整单汇总，粒度太粗，会误伤同单未出货的行。</li>
+      <li><b>部分出货</b>（如 500 里出了 120）：<b>允许改</b>，但<b>数量不得低于已出货量</b>（前端预校验 + 后端校验）。低于会怎样？FIFO 会把多出的出货挤到别的行造成负「待出」——所以要拦。</li>
+      <li><b>已取消</b>（<code>status='cancelled'</code>）：<b>未确认</b>——现网无任何 cancelled 写入路径（<code>PurchasePlanStatus.CANCELLED</code> 只在常量里定义），实际不会出现，本次<b>不加</b>特殊处理。</li>
+      <li><b>删除已部分出货的行</b>：<b>允许</b>（按上一条，删除后出货改分配到别的行）——确认弹窗已明示该后果。若你要更严（部分出货也禁删），请告诉我。</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ============ 场景 ⑤：失败 / 并发 ============ -->
+<section data-panel="err" hidden>
+  <div class="cmp">
+    <div>
+      <div class="col-head"><span class="badge badge-now">现状</span><span class="col-title">无 UI，故无失败反馈</span></div>
+      <div class="panel"><div class="empty-hint">无入口 → 无请求 → 无失败提示。<br>直接调 API 时后端返回 <code>400</code> + 中文 <code>detail</code>（<code>ValueError</code> → 400）。</div></div>
+    </div>
+    <div>
+      <div class="col-head"><span class="badge badge-new">改后</span><span class="col-title">失败：弹窗不关、草稿保留</span></div>
+      <div class="panel" style="padding:0">
+        <div class="dlg" style="max-width:none;box-shadow:none;border-radius:0">
+          <div class="dlg-head"><div class="dlg-title">编辑计划明细</div><div class="dlg-sub">保存失败</div></div>
+          <div class="dlg-body">
+            <div class="warn-box" style="background:var(--color-danger-50);color:var(--color-danger-700);border-color:#fecaca">
+              <b>保存失败</b>：以下客户/产品没有订单余量，无法增加数量：华东制衣 / 男款风衣
+            </div>
+            <div class="field" style="margin-bottom:12px">
+              <label>计划日期</label>
+              <input type="date" value="2026-12-08" readonly>
+            </div>
+            <div class="field" style="margin-bottom:0">
+              <label>计划数量</label>
+              <input type="number" value="800">
+              <div class="hint">草稿已保留，改小数量后可直接重试</div>
+            </div>
+          </div>
+          <div class="dlg-foot">
+            <button class="btn">取消</button>
+            <button class="btn btn-primary">保存</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="spec">
+    <h4>失败 / 并发矩阵</h4>
+    <dl class="kv">
+      <dt>400 业务失败</dt><dd>后端中文原因原样显示在弹窗顶部红框 + 红 toast。<b>弹窗不关、草稿保留</b>，可直接改后重试。</dd>
+      <dt>409 状态冲突</dt><dd>（仅在加了状态守卫后出现）显示「该行已出货 N 件，不能修改」+ <b>自动刷新列表</b>（因为状态已变，弹窗里的值可能过期），弹窗关闭。</dd>
+      <dt>403 无权限</dt><dd>按钮本就不渲染（<code>canManage</code>）；若权限被中途收回 → 提示「无权限，请联系管理员」，关闭弹窗。</dd>
+      <dt>网络 / 5xx</dt><dd>提示「保存失败，请重试」，弹窗不关，草稿保留。</dd>
+      <dt>并发</dt><dd><b>无乐观锁</b>（表无 version 字段，<code>shared_models/purchase_plan.py:31-41,90-99</code>）。<b>本次不加</b>（避免为该需求引入迁移）。<br>弱保护：保存 / 删除请求进行中禁用按钮，防连点重复提交。<br>真正的并发风险（两人同时改同一行）= 后写覆盖前写，<b>当前无法拦截</b>——如需，要另开任务加 <code>version</code> 字段 + 迁移。</dd>
+    </dl>
+  </div>
+</section>
+
+<hr class="rule">
+
+<h2>改动清单（确认后执行）</h2>
+<div class="spec">
+  <h4>后端</h4>
+  <ul>
+    <li><b>无新端点</b>：复用 <code>PUT /plans/details/{id}</code>、<code>DELETE /plans/details/{id}</code>。</li>
+    <li><b>无需迁移</b>（不加乐观锁）。</li>
+    <li>① <code>get_monthly_aggregated</code> 的 <code>sku_date_index</code> 每条补 <code>detail_id</code> — <code>purchase_plan_queries.py:471-480</code>（当前按「客户|产品」聚合，丢了 id）。<b>注意</b>：同一 (客户,产品,日期) 可能有多条明细行，聚合会合并 → 补 id 时需改成<b>逐条列出</b>，否则编辑会指错行。<b>这是本次最大的一处改动</b>。</li>
+    <li>② <code>update_detail</code> / <code>delete_detail</code> 开头加状态守卫（已出清 → 409；数量低于已出货 → 400）。</li>
+    <li>③ <code>delete_detail</code> 补写操作日志（现网<b>完全不写</b>，<code>purchase_plan_crud_ops.py:268-283</code>）——<b>待你确认是否要</b>。</li>
+  </ul>
+  <h4 style="margin-top:14px">前端</h4>
+  <ul>
+    <li><code>PlanDayDetail.vue</code> 每行加「编辑」「删除」（<code>v-if="canManage"</code>，已出清行 <code>disabled</code>）。</li>
+    <li>新增 <code>PlanDetailEditDialog.vue</code>（编辑弹窗）+ 删除确认弹窗。</li>
+    <li><code>dayGroups.ts</code> 透传 <code>detail_id</code>；<code>types.ts</code> 的 <code>SkuDateItem</code> / <code>PlanDayCustomerGroup</code> 补该字段。</li>
+    <li>成功后 <code>invalidateQueries(['pp-agg'])</code>。</li>
+  </ul>
+  <h4 style="margin-top:14px">权限码</h4>
+  <ul>
+    <li><b>无需新增</b>：复用 <code>production_plan_manage</code>，前后端两侧已对齐（后端 <code>purchase_plan.py:199,217</code> ↔ 前端 <code>PurchasePlanView.vue:96</code>）。无「分配了权限却 403」风险。</li>
+  </ul>
+  <h4 style="margin-top:14px">移动端</h4>
+  <ul>
+    <li><b>未确认是否要同步做</b>。移动端 <code>MPurchasePlanView.vue</code> 同样无编辑入口。本次<b>默认只做 PC</b>——如需移动端同步，请告知。</li>
+  </ul>
+</div>
+
+<!-- 弹窗层（可从列表直接触发） -->
+<div class="mask" id="mask">
+  <div class="dlg" id="dlgBox"></div>
+</div>
+<div class="toast-wrap" id="toasts"></div>
+
+<script>
+// ---- 假数据（模拟 sku_date_index 补 detail_id 后的形态）----
+const DATA = [
+  { id: 101, customer: '华东制衣', product: '男款风衣', barcode: '6901234567890', qty: 500, shipped: 120, date: '2026-12-08' },
+  { id: 102, customer: '华东制衣', product: '女款大衣', barcode: '6901234567891', qty: 350, shipped: 0,   date: '2026-12-08' },
+  { id: 103, customer: '华南服饰', product: '童款夹克', barcode: '6901234567892', qty: 500, shipped: 500, date: '2026-12-08' },
+  { id: 104, customer: '华南服饰', product: '男款风衣', barcode: '6901234567890', qty: 500, shipped: 0,   date: '2026-12-08' },
+];
+const CUST_COLOR = { '华东制衣': '#5b8def', '华南服饰': '#f59e0b' };
+const fmt = n => Number(n).toLocaleString('en-US');
+const statusOf = (qty, shipped) => shipped >= qty ? { cls:'st-ok', lbl:'已出清' } : shipped > 0 ? { cls:'st-part', lbl:'部分出' } : { cls:'st-wait', lbl:'未出' };
+const canManage = true; // 演示：置 false 可看「无权限整列不渲染」
+
+function render() {
+  const byCust = {};
+  DATA.forEach(d => (byCust[d.customer] ||= []).push(d));
+  const total = DATA.reduce((n,d)=>n+d.qty,0);
+
+  // 现状：无按钮
+  document.getElementById('nowGroups').innerHTML = Object.entries(byCust).map(([c, list]) => `
+    <div class="group">
+      <div class="group-head"><i class="group-dot" style="background:${CUST_COLOR[c]}"></i><span class="group-name">${c}</span><span class="group-qty num">${fmt(list.reduce((n,d)=>n+d.qty,0))}</span></div>
+      <div class="group-bar"><i style="width:${Math.round(list.reduce((n,d)=>n+d.qty,0)/total*100)}%;background:${CUST_COLOR[c]}"></i></div>
+      <ul class="prod-list">${list.map(d=>{const s=statusOf(d.qty,d.shipped);return `
+        <li class="prod-row"><span class="prod-name" title="${d.product}">${d.product}</span><span class="prod-dots"></span><span class="prod-qty num">${fmt(d.qty)}</span><span class="prod-st ${s.cls}">${s.lbl}</span></li>`}).join('')}
+      </ul></div>`).join('');
+
+  // 改后：带按钮
+  document.getElementById('newGroups').innerHTML = Object.entries(byCust).map(([c, list]) => `
+    <div class="group">
+      <div class="group-head"><i class="group-dot" style="background:${CUST_COLOR[c]}"></i><span class="group-name">${c}</span><span class="group-qty num">${fmt(list.reduce((n,d)=>n+d.qty,0))}</span></div>
+      <div class="group-bar"><i style="width:${Math.round(list.reduce((n,d)=>n+d.qty,0)/total*100)}%;background:${CUST_COLOR[c]}"></i></div>
+      <ul class="prod-list">${list.map(d=>{const s=statusOf(d.qty,d.shipped);const locked=d.shipped>=d.qty;return `
+        <li class="prod-row ${locked?'locked':''}">
+          <span class="prod-name" title="${d.product}">${d.product}</span>
+          ${locked?'<span class="lock-tag" title="该行已出清，不能修改或删除">已出清·只读</span>':''}
+          <span class="prod-dots"></span>
+          <span class="prod-qty num">${fmt(d.qty)}</span>
+          <span class="prod-st ${s.cls}">${s.lbl}</span>
+          ${canManage?`<span class="row-acts">
+            <button class="act" ${locked?'disabled title="该行已出清，不能修改或删除"':''} onclick="openEdit(${d.id})">编辑</button>
+            <button class="act act-danger" ${locked?'disabled title="该行已出清，不能删除"':''} onclick="openDel(${d.id})">删除</button>
+          </span>`:''}
+        </li>`}).join('')}
+      </ul></div>`).join('');
+
+  document.getElementById('sumQty').textContent = fmt(total);
+  document.getElementById('rowCnt').textContent = DATA.length;
+}
+
+// ---- 弹窗 ----
+const mask = document.getElementById('mask'), box = document.getElementById('dlgBox');
+function open(html){ box.innerHTML = html; mask.classList.add('open'); }
+function close(){ mask.classList.remove('open'); box.innerHTML=''; }
+mask.addEventListener('click', e => { if (e.target === mask) close(); });
+document.addEventListener('keydown', e => { if (e.key==='Escape') close(); });
+
+function toast(msg, kind='ok'){
+  const el = document.createElement('div');
+  el.className = 'toast ' + kind; el.textContent = msg;
+  document.getElementById('toasts').appendChild(el);
+  setTimeout(()=>el.remove(), 3200);
+}
+
+function openEdit(id){
+  const d = DATA.find(x=>x.id===id);
+  open(`
+    <div class="dlg-head"><div class="dlg-title">编辑计划明细</div>
+      <div class="dlg-sub">客户：${d.customer} · 产品：${d.product}（69码 ${d.barcode}）</div></div>
+    <div class="dlg-body">
+      <div class="ro-line" style="margin-bottom:14px">主单月份 <b>2026-12</b>（日期只能选本月）</div>
+      <div class="field" id="mDate"><label>计划日期</label>
+        <input type="date" id="mDateIn" value="${d.date}" min="2026-12-01" max="2026-12-31">
+        <div class="hint">改期会重算该客户该产品的 FIFO 出货分配</div>
+        <div class="err">日期必须落在主单月份 2026-12 内</div></div>
+      <div class="field" id="mQty"><label>计划数量</label>
+        <input type="number" id="mQtyIn" value="${d.qty}" min="1" max="999999" step="1">
+        <div class="hint">已出货 <b>${d.shipped}</b> 件${d.shipped?`→ 数量<b>不能低于 ${d.shipped}</b>`:''}；增加数量需有订单余量</div>
+        <div class="err" id="mQtyErr"></div></div>
+      <div class="field" style="margin-bottom:0"><label>备注</label>
+        <textarea id="mRemark" rows="2" placeholder="选填"></textarea></div>
+    </div>
+    <div class="dlg-foot"><button class="btn" onclick="close()">取消</button>
+      <button class="btn btn-primary" id="mSave">保存</button></div>`);
+  const qIn = document.getElementById('mQtyIn'), dIn = document.getElementById('mDateIn');
+  const validate = () => {
+    const v = Number(qIn.value);
+    const fq = document.getElementById('mQty'), fd = document.getElementById('mDate');
+    fq.classList.toggle('invalid', v < d.shipped || v < 1);
+    document.getElementById('mQtyErr').textContent = v < 1 ? '数量必须大于 0' : `数量不能低于已出货的 ${d.shipped} 件`;
+    fd.classList.toggle('invalid', !dIn.value.startsWith('2026-12'));
+    return !(fq.classList.contains('invalid') || fd.classList.contains('invalid'));
+  };
+  qIn.addEventListener('input', validate); dIn.addEventListener('change', validate);
+  document.getElementById('mSave').onclick = () => {
+    if (!validate()) { toast('请先修正红字项', 'err'); return; }
+    const b = document.getElementById('mSave'); b.disabled = true; b.textContent = '保存中…';
+    setTimeout(() => { d.qty = Number(qIn.value); d.date = dIn.value; render(); close(); toast('明细已更新'); }, 600);
+  };
+}
+
+function openDel(id){
+  const d = DATA.find(x=>x.id===id);
+  open(`
+    <div class="dlg-head"><div class="dlg-title">删除这条计划明细？</div>
+      <div class="dlg-sub">此操作<b>不可撤销</b></div></div>
+    <div class="dlg-body">
+      <div class="ro-line" style="margin-bottom:12px">客户 <b>${d.customer}</b> · 产品 <b>${d.product}</b><br>
+        日期 <b>${d.date}</b> · 数量 <b>${d.qty}</b> 件（已出货 ${d.shipped}）</div>
+      <div class="warn-box">删除后无法恢复。${d.shipped?`原本分配到本行的 ${d.shipped} 件出货会<b>自动改分配到该客户该产品的其它计划行</b>（FIFO 按日期重排），其它行「已出 / 待出」数字会变化。`:'本行未出货，删除不影响出货分配。'}</div>
+      <div class="field" style="margin-bottom:0"><label>确认请输入 <code>删除</code></label>
+        <input type="text" id="mConfirm" placeholder="删除" autocomplete="off">
+        <div class="hint">防误触：输入后「确认删除」才可点</div></div>
+    </div>
+    <div class="dlg-foot"><button class="btn" onclick="close()">取消</button>
+      <button class="btn btn-danger" id="mDel" disabled>确认删除</button></div>`);
+  const c = document.getElementById('mConfirm'), b = document.getElementById('mDel');
+  c.addEventListener('input', () => { b.disabled = c.value.trim() !== '删除'; });
+  b.onclick = () => {
+    b.disabled = true; b.textContent = '删除中…';
+    setTimeout(() => { DATA.splice(DATA.findIndex(x=>x.id===id),1); render(); close(); toast('明细已删除'); }, 600);
+  };
+}
+
+// ---- 场景切换 ----
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+  document.querySelectorAll('.tab').forEach(x=>x.classList.remove('on'));
+  t.classList.add('on');
+  document.querySelectorAll('[data-panel]').forEach(p => p.hidden = p.dataset.panel !== t.dataset.scene);
+}));
+
+render();
+</script>
+</body>
+</html>

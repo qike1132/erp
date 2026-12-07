@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fastapi_app.core.exceptions import ConflictError
 from fastapi_app.services.notification_service import StockEvent, publish_stock_event
 from fastapi_app.services.plan_utils import normalize_plan_date
 from fastapi_app.services.purchase_plan_common import (
@@ -208,11 +209,41 @@ async def delete_plan(db: AsyncSession, plan_id: int, *, operator: str='') -> No
 
     logger.info(f'采购计划删除成功：ID={plan_id}')
 
+async def _guard_detail_not_shipped_out(
+    db: AsyncSession, detail: PurchasePlanDetail, customer_name: str | None, plan_month: str,
+) -> int:
+    """状态守卫：已出清的明细行禁止改/删。返回该行的实时出货量。
+
+    判定口径（owner 2026-12-07 裁定按**出货量**）：FIFO 实时分配的出货量 >= 计划数量
+    即「已出清」，抛 ConflictError（409）。部分出货允许改/删 —— 但数量不得低于已出货量
+    （由调用方校验），否则 FIFO 会把多出的出货挤到别的行造成负「待出」。
+
+    为什么不用主单 status：该字段是整单汇总（`_recalc_plan_status`），粒度太粗，
+    同一主单里未出货的行会被误拦。
+    为什么不用生产量：生产量（DailyProductionRecord，产品级、不分客户、回看 1 个月）
+    与改/删时的 FIFO 重分配（StockOut，按客户+产品、回看 12 个月）不是同一套口径，
+    按它守卫会放过真正的重分配风险、也会因「别的客户生产过同产品」而误拦。
+
+    FIFO 降级时（查询超时/不可用）按 0 处理 —— 守卫宁可放过也不误拦，
+    真正的兜底是前端按 `shipped_degraded` 禁用入口。
+    """
+    shipped_fifo_map, _degraded = await _get_shipped_fifo_map_safe(
+        db, [detail], {detail.plan_id: customer_name} if customer_name else None, plan_month,
+    )
+    shipped = shipped_fifo_map.get(detail.id, 0)
+    if shipped >= detail.quantity:
+        raise ConflictError(
+            f'该行已出货 {shipped} 件，已出清，不能修改或删除。如需调整请先撤销对应出货单。'
+        )
+    return shipped
+
+
 async def update_detail(db: AsyncSession, detail_id: int, *, created_by: str='', **kwargs) -> dict:
     """更新单条明细
 
     2026-09 修订：数量增加不再校验库存，改为校验「订单余量 > 0」
     （与 create_plan / add_details 同一准入口径）。
+    2026-12-07：加状态守卫 —— 已出清的行禁止修改（见 _guard_detail_not_shipped_out）。
     """
     result = await db.execute(select(PurchasePlanDetail).where(PurchasePlanDetail.id == detail_id))
     detail = result.scalar_one_or_none()
@@ -222,10 +253,24 @@ async def update_detail(db: AsyncSession, detail_id: int, *, created_by: str='',
     plan_result = await db.execute(select(PurchasePlan.plan_month, PurchasePlan.customer_name).where(PurchasePlan.id == detail.plan_id))
     plan_month_row = plan_result.first()
 
+    # 状态守卫：已出清 → 409。必须先于任何写操作，且不依赖 kwargs 是否含数量/日期
+    # —— 只改备注同样不许（守卫按行状态，不按字段）。
+    shipped_qty = 0
+    if plan_month_row:
+        shipped_qty = await _guard_detail_not_shipped_out(
+            db, detail, plan_month_row[1], plan_month_row[0],
+        )
+
     # 数量增加时仍需准入校验：该客户+该产品必须有订单余量
     new_quantity = kwargs.get('quantity')
     if new_quantity is not None and new_quantity > detail.quantity and plan_month_row:
         await _validate_order_remaining(db, plan_month_row[1], [{'product_name': detail.product_name}], '无法增加数量')
+
+    # 数量不得低于已出货量：放行会让 FIFO 把多出的出货挤到别的行，造成负「待出」
+    if new_quantity is not None and new_quantity < shipped_qty:
+        raise ValueError(
+            f'数量不能低于已出货的 {shipped_qty} 件（当前计划 {detail.quantity} 件）'
+        )
 
     for field in ('quantity', 'plan_date', 'remark'):
         if field in kwargs and kwargs[field] is not None:
@@ -266,13 +311,24 @@ async def update_detail(db: AsyncSession, detail_id: int, *, created_by: str='',
     return result_dict
 
 async def delete_detail(db: AsyncSession, detail_id: int) -> None:
-    """删除单条明细"""
+    """删除单条明细
+
+    2026-12-07：加状态守卫 —— 已出清的行禁止删除。部分出货允许删（owner 裁定），
+    删除后该行已分配的出货会由 FIFO 改分配到同客户同产品的其它计划行。
+    """
     result = await db.execute(select(PurchasePlanDetail).where(PurchasePlanDetail.id == detail_id))
     detail = result.scalar_one_or_none()
     if not detail:
         raise ValueError('明细记录不存在')
-    plan_result = await db.execute(select(PurchasePlan.plan_month).where(PurchasePlan.id == detail.plan_id))
+    plan_result = await db.execute(select(PurchasePlan.plan_month, PurchasePlan.customer_name).where(PurchasePlan.id == detail.plan_id))
     plan_month_row = plan_result.first()
+
+    # 状态守卫：已出清 → 409。必须先于 db.delete
+    if plan_month_row:
+        await _guard_detail_not_shipped_out(
+            db, detail, plan_month_row[1], plan_month_row[0],
+        )
+
     await db.delete(detail)
     await db.flush()
 

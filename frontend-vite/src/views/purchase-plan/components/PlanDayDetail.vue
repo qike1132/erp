@@ -23,11 +23,34 @@
           <i :style="{ width: barPct(g) + '%', background: custColor(g.customer) }" />
         </div>
         <ul class="sp-prod-list">
-          <li v-for="p in g.products" :key="p.product" class="sp-prod-row">
+          <li
+            v-for="p in g.products"
+            :key="p.detail_id ?? p.product"
+            class="sp-prod-row"
+            :class="{ 'sp-row-locked': isLocked(p) }"
+          >
             <span class="sp-prod-name" :title="p.product">{{ p.product }}</span>
+            <span v-if="isLocked(p)" class="sp-lock-tag" :title="lockTip(p)">已出清·只读</span>
             <span class="sp-prod-dots" aria-hidden="true" />
             <span class="sp-prod-qty num">{{ fmt(p.qty) }}</span>
             <span class="sp-prod-st" :class="statusOf(p.status).cls">{{ statusOf(p.status).lbl }}</span>
+            <!-- 操作列：缺 detail_id 的老数据不给入口（点不动的按钮比没有更糟） -->
+            <span v-if="showActions(p)" class="sp-row-acts">
+              <button
+                type="button"
+                class="sp-row-act"
+                :disabled="isLocked(p)"
+                :title="isLocked(p) ? lockTip(p) : '编辑日期与数量'"
+                @click="emit('edit', p)"
+              >编辑</button>
+              <button
+                type="button"
+                class="sp-row-act sp-row-act-danger"
+                :disabled="isLocked(p)"
+                :title="isLocked(p) ? lockTip(p) : '删除这条计划'"
+                @click="emit('delete', p)"
+              >删除</button>
+            </span>
           </li>
         </ul>
       </div>
@@ -49,7 +72,18 @@ const props = defineProps<{
   productCount: number
   /** 客户 → 展示色（父级按月度计划量排序分配，与月历格子占比条同源） */
   custColors?: Record<string, string>
+  /** 是否有 production_plan_manage 权限；无权限时操作列整列不渲染 */
+  canManage?: boolean
+  /** 出货量查询降级：判据不可信，全部操作禁用（不能把「查询挂了」当成「没出货」） */
+  shippedDegraded?: boolean
 }>()
+
+const emit = defineEmits<{
+  edit: [row: PlanDayCustomerGroup['products'][number]]
+  delete: [row: PlanDayCustomerGroup['products'][number]]
+}>()
+
+type ProductRow = PlanDayCustomerGroup['products'][number]
 
 // 出货口径（getShipmentStatus 比对的是出货量，2026-11-28 方案B 落地时由「已生产」更正）
 const PENDING = { cls: 'st-wait', lbl: '未出' }
@@ -62,6 +96,22 @@ const STATUS: Record<string, { cls: string; lbl: string }> = {
 
 function statusOf(s: string): { cls: string; lbl: string } {
   return STATUS[s] ?? PENDING
+}
+
+/** 该行是否已出清（不可改删）。判据是**出货量**，不是 status（那是生产量口径）。 */
+function isLocked(p: ProductRow): boolean {
+  if (props.shippedDegraded) return true
+  return (p.shipped_qty ?? 0) >= p.qty
+}
+
+function lockTip(p: ProductRow): string {
+  if (props.shippedDegraded) return '出货数据获取失败，暂不可操作，请稍后重试'
+  return `该行已出货 ${p.shipped_qty ?? 0} 件，已出清，不能修改或删除`
+}
+
+/** 有权限且有 detail_id 才给入口 */
+function showActions(p: ProductRow): boolean {
+  return !!props.canManage && typeof p.detail_id === 'number'
 }
 
 function custColor(name: string): string {
@@ -222,4 +272,56 @@ function barPct(g: PlanDayCustomerGroup): number {
 .st-ok { color: var(--color-success-600); }
 .st-part { color: var(--color-warning-600); }
 .st-wait { color: var(--color-warning-600); }
+
+/* ---- 行内操作（2026-12-07）---- */
+.sp-row-locked {
+  background: linear-gradient(90deg, transparent, var(--color-slate-100, #f1f5f9) 60%);
+  border-radius: 4px;
+  padding-left: 4px;
+  padding-right: 4px;
+}
+
+.sp-lock-tag {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--color-text-muted, #8c96ad);
+  border: 1px solid var(--color-border, #d0d5dd);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
+.sp-row-acts {
+  flex-shrink: 0;
+  display: inline-flex;
+  gap: 2px;
+  margin-left: 4px;
+}
+
+.sp-row-act {
+  padding: 2px 7px;
+  border: 1px solid var(--color-border, #d0d5dd);
+  border-radius: 6px;
+  background: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.5;
+  color: var(--color-text-secondary, #5a6b8c);
+  cursor: pointer;
+  font-family: inherit;
+}
+.sp-row-act:hover:not([disabled]) {
+  background: var(--color-primary-50);
+  color: var(--color-primary-600);
+  border-color: var(--color-primary-600);
+}
+.sp-row-act-danger:hover:not([disabled]) {
+  background: var(--color-danger-50, #fef2f2);
+  color: var(--color-danger-600, #dc2626);
+  border-color: var(--color-danger-600, #dc2626);
+}
+.sp-row-act[disabled] {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
 </style>

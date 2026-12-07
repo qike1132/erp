@@ -85,6 +85,10 @@
               :customer-count="selRow.customerCount"
               :product-count="selProductCount"
               :cust-colors="custColors"
+              :can-manage="canManage"
+              :shipped-degraded="shippedDegraded"
+              @edit="emit('edit-detail', $event)"
+              @delete="emit('delete-detail', $event)"
             />
             <div v-else class="sp-rail-empty">
               <p>点击月历任一日期，查看当日「客户 × SKU × 数量」明细</p>
@@ -128,6 +132,10 @@ const props = defineProps<{
   skuTotalPages: number
   skuSortField: string
   skuSortDir: 'asc' | 'desc'
+  /** 是否有 production_plan_manage 权限（无则操作列整列不渲染） */
+  canManage?: boolean
+  /** 出货量查询降级：状态守卫判据不可信，禁用全部操作 */
+  shippedDegraded?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -138,6 +146,8 @@ const emit = defineEmits<{
   'open-sku-detail': [payload: { barcode: string; name: string; customer: string }]
   'export-sku': []
   refetch: []
+  'edit-detail': [row: PlanDayCustomerGroup['products'][number]]
+  'delete-detail': [row: PlanDayCustomerGroup['products'][number]]
 }>()
 
 const pad = (n: number) => String(n).padStart(2, '0')

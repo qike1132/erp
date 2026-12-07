@@ -86,8 +86,9 @@ class TestFactoryAggregation:
             _row(1, 1, '客户甲', '产品B', '6902', date(2026, 4, 15), 50, '湖北'),
         ]
         _bd, _bk, idx, _ps = _aggregate(rows, {})
-        # _prod_cust_date_map 的值是按日期索引的 dict（转成 list 发生在 get_monthly_aggregated）
-        assert idx['客户甲|产品B']['2026-04-15']['factory'] == '湖北'
+        # _prod_cust_date_map 的值按 detail_id 索引（2026-12-07 改为逐条列出，
+        # 供行内编辑定位唯一明细；转成按日期排序的 list 发生在 get_monthly_aggregated）
+        assert idx['客户甲|产品B'][1]['factory'] == '湖北'
 
     def test_customer_totals_split_by_factory(self):
         rows = [
@@ -115,4 +116,4 @@ class TestFactoryAggregation:
         assert sku[0]['factory'] == '未标注'
         assert '未标注' in d15['factories']
         assert d15['factories']['未标注']['qty'] == 100
-        assert idx['客户甲|产品A']['2026-04-15']['factory'] == '未标注'
+        assert idx['客户甲|产品A'][1]['factory'] == '未标注'

@@ -88,6 +88,11 @@ export interface SkuRow {
 }
 
 export interface SkuDateItem {
+  /**
+   * 明细行 ID（purchase_plan_details.id）—— 行内编辑/删除的唯一标识。
+   * 可选：后端未下发或历史数据缺失时，前端不给编辑/删除入口（点不动的按钮比没有更糟）。
+   */
+  detail_id?: number;
   date: string;
   day: number;
   weekday: string;
@@ -96,6 +101,10 @@ export interface SkuDateItem {
   status: string;
   /** 产品所属工厂 */
   factory?: string;
+  /** 生产量（DailyProductionRecord 口径）—— 既有「已出清」标签用 */
+  produced_qty?: number;
+  /** 出货量（StockOut 口径）—— 状态守卫判据，按钮置灰看这个而非 status */
+  shipped_qty?: number;
 }
 
 /** 当日明细里的单个客户分组：客户名 + 当日该客户合计 + 其下全部产品（不截断） */
@@ -103,8 +112,24 @@ export interface PlanDayCustomerGroup {
   customer: string;
   /** 该客户当日计划总量 */
   qty: number;
-  /** status 取值与后端 getShipmentStatus 一致：completed / partial / pending */
-  products: { product: string; qty: number; status: string; factory?: string }[];
+  /**
+   * status 取值与后端 getShipmentStatus 一致：completed / partial / pending
+   * 注意：status 是**生产量**口径；能否编辑/删除看 shipped_qty（**出货量**口径）。
+   */
+  products: {
+    product: string;
+    qty: number;
+    status: string;
+    factory?: string;
+    /** 明细行 ID —— 编辑/删除凭它定位唯一一行 */
+    detail_id?: number;
+    /** 该明细行的计划日期（编辑弹窗预填用） */
+    plan_date?: string;
+    /** 所属客户名（编辑/删除弹窗标题展示用；分组已有，这里冗余便于行级取用） */
+    customer?: string;
+    produced_qty?: number;
+    shipped_qty?: number;
+  }[];
 }
 
 /** 风险条目：某日延期或临期（≤3 天）且尚未出完 */

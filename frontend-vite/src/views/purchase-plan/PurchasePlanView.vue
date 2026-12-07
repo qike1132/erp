@@ -28,6 +28,11 @@
         本次生产进度分配失败，下方「已生产 / 待生产」显示为 0 不代表真的没生产，请稍后重试。
       </div>
 
+      <!-- 出货量降级：状态守卫判据不可信，编辑/删除入口已全部禁用 -->
+      <div v-if="shippedDegraded" class="pp-degraded" role="alert">
+        本次出货数据获取失败，明细行的「编辑 / 删除」已暂时禁用（无法判断哪些行已出清），请稍后重试。
+      </div>
+
       <!-- 方案B（2026-11-28 owner 拍板）：单视图合并原「排产日历/月度汇总」两 Tab ——
            月维度看客户 chips + SKU 月度统计，日维度看月历格子与当日明细主区。 -->
       <PurchasePlanBoard
@@ -49,10 +54,14 @@
         :sku-total-pages="skuTotalPages"
         :sku-sort-field="skuSortField"
         :sku-sort-dir="skuSortDir"
+        :can-manage="canManage"
+        :shipped-degraded="shippedDegraded"
         @refetch="refetch"
         @toggle-sku-sort="toggleSkuSort"
         @open-sku-detail="openSkuDetail"
         @export-sku="exportSkuCSV"
+        @edit-detail="openEditDetail"
+        @delete-detail="openDeleteDetail"
       />
 
       <SkuDetailDialog v-model:open="skuDetailOpen" :barcode="skuDetailBarcode" :name="skuDetailName" :date-detail="skuDateDetail" />
@@ -65,6 +74,22 @@
     @created="onCreated"
     @succeeded="refreshPlans"
     @imported="onImported"
+  />
+
+  <!-- 明细行编辑 / 删除（2026-12-07）。成功后一律重拉聚合：FIFO 重分配会改到别的行，
+       本地乐观更新会显示与后端不一致的假数字。 -->
+  <PlanDetailEditDialog
+    v-model:open="editOpen"
+    :row="editRow"
+    :plan-month="`${y}-${String(m).padStart(2, '0')}`"
+    :customer="editRow?.customer ?? ''"
+    @saved="onDetailSaved('明细已更新')"
+  />
+  <PlanDetailDeleteDialog
+    v-model:open="deleteOpen"
+    :row="deleteRow"
+    :customer="deleteRow?.customer ?? ''"
+    @deleted="onDetailSaved('明细已删除')"
   />
 </template>
 
@@ -88,6 +113,10 @@ import type { CustSumItem, RiskItem, Row } from './components/types';
 // 弹窗组件懒加载，减少首屏 chunk 体积（仅在用户交互时才加载）
 const CreateShipmentPlanDialog = defineAsyncComponent(() => import('./components/CreateShipmentPlanDialog.vue'));
 const SkuDetailDialog = defineAsyncComponent(() => import('./components/SkuDetailDialog.vue'));
+// 编辑/删除弹窗体积小且由按钮直接触发，静态导入 —— 懒加载会让组件在测试环境
+// 拆除后才解析样式，产生 Unhandled Rejection（异步加载竞争）。
+import PlanDetailEditDialog from './components/PlanDetailEditDialog.vue';
+import PlanDetailDeleteDialog from './components/PlanDetailDeleteDialog.vue';
 
 const qc = useQueryClient();
 
@@ -118,7 +147,7 @@ watch(factory, () => { custFilter.value = ''; });
 const {
   isLoading, isFetching, isError, refetch,
   rows: rawRows, skuSummary: rawSkuSummary, skuDateIndex: rawSkuDateIndex, customers: rawCustomers,
-  inventoryDegraded, fifoDegraded,
+  inventoryDegraded, fifoDegraded, shippedDegraded,
 } = usePurchasePlanData(y, m);
 
 // 工厂维度拆分：一次性拿到整月聚合后本地切换，切换零延迟（见 useFactorySplit）。
@@ -240,6 +269,22 @@ function onImported(month?: string) {
 }
 
 const { runExport } = useExport({ start: false });
+
+// ---- 明细行编辑 / 删除（2026-12-07）----
+type DetailRow = import('./components/types').PlanDayCustomerGroup['products'][number];
+const editOpen = ref(false);
+const editRow = ref<DetailRow | null>(null);
+const deleteOpen = ref(false);
+const deleteRow = ref<DetailRow | null>(null);
+
+function openEditDetail(row: DetailRow) { editRow.value = row; editOpen.value = true; }
+function openDeleteDetail(row: DetailRow) { deleteRow.value = row; deleteOpen.value = true; }
+
+/** 保存/删除成功：重拉聚合（FIFO 会重分配到别的行，不能本地乐观更新）+ toast。 */
+function onDetailSaved(msg: string) {
+  qc.invalidateQueries({ queryKey: ['pp-agg'] });
+  showToast(msg, 'success');
+}
 
 function exportCSV() {
   // 行集口径与同屏「导出SKU」一致：防抖搜索（filtered）+ 客户 chips（custFilter）。

@@ -217,6 +217,9 @@ class MonthlyAggregatedResponse(BaseModel):
     customer_totals: dict = {}
     fifo_degraded: bool = False
     inventory_degraded: bool = False
+    # 出货量降级：状态守卫判据（shipped_qty）不可信时为 True，前端据此禁用编辑/删除入口，
+    # 避免把「查询挂了」当成「这行没出货」而放开改删（与 fifo_degraded 同一套降级语义）。
+    shipped_degraded: bool = False
 
 
 class CreatePlanResponse(BaseModel):

@@ -212,6 +212,54 @@ async def get_shipment_records_by_date(db: AsyncSession, target_date: str) -> li
         })
     return out
 
+async def _build_fifo_shipped_map_from_rows(
+    db: AsyncSession,
+    rows: Sequence,
+    plan_month: str = '',
+) -> tuple[dict[int, int], bool]:
+    """从 SQL 查询结果行构建 FIFO **出货量**映射（状态守卫判据）。
+
+    与 `_build_fifo_produced_map_from_rows` 的差别：出货 FIFO 要 customer_name_map
+    （分组键是 (客户名, 产品名)），因此多一次 PurchasePlan 客户名查询。
+
+    Args:
+        rows: SQL 查询结果行（必须包含 detail_id / plan_id 字段）
+
+    Returns:
+        (detail_shipped_map, degraded)
+    """
+    if not rows:
+        return {}, False
+    detail_ids = list({row.detail_id for row in rows})
+    detail_result = await db.execute(
+        select(PurchasePlanDetail)
+        .options(load_only(
+            PurchasePlanDetail.id, PurchasePlanDetail.plan_id,
+            PurchasePlanDetail.product_name, PurchasePlanDetail.product_id,
+            PurchasePlanDetail.plan_date, PurchasePlanDetail.quantity,
+        ))
+        .where(PurchasePlanDetail.id.in_(detail_ids))
+        .order_by(PurchasePlanDetail.plan_date, PurchasePlanDetail.id)
+    )
+    all_details = list(detail_result.scalars().all())
+    if not all_details:
+        return {}, False
+
+    plan_ids = list({d.plan_id for d in all_details})
+    plan_rows = await db.execute(
+        select(PurchasePlan.id, PurchasePlan.customer_name).where(PurchasePlan.id.in_(plan_ids))
+    )
+    # 显式两列拆解：推导式触发 ruff C416、dict(rows) 又让 mypy 推不出键值类型
+    fetched = plan_rows.all()
+    ids, names = zip(*fetched, strict=True) if fetched else ((), ())
+    customer_name_map: dict[int, str] = dict(zip(ids, names, strict=True))
+
+    shipped_map, degraded = await _get_shipped_fifo_map_safe(
+        db, all_details, customer_name_map, plan_month,
+    )
+    return {d.id: shipped_map.get(d.id, 0) for d in all_details}, degraded
+
+
 async def _build_fifo_produced_map_from_rows(
     db: AsyncSession,
     rows: Sequence,
@@ -469,15 +517,29 @@ def _accumulate_sku(by_key: dict, *, sku_key: str, barcode, product_name: str,
 
 
 def _accumulate_sku_date_index(prod_cust_date_map: dict, *, sku_key: str, date_str: str, dt,
-                               py_wd: int, customer_name: str, status: str, factory: str, qty: int) -> None:
-    """把一行明细并入「SKU × 日期」索引。"""
-    date_map = prod_cust_date_map.setdefault(sku_key, {})
-    if date_str not in date_map:
-        date_map[date_str] = {'date': date_str, 'day': dt.day if dt else 0,
-                              'weekday': _py_weekday_to_js(py_wd),
-                              'qty': 0, 'customer': customer_name, 'status': status,
-                              'factory': factory}
-    date_map[date_str]['qty'] += qty
+                               py_wd: int, customer_name: str, status: str, factory: str, qty: int,
+                               detail_id: int, produced_qty: int, shipped_qty: int) -> None:
+    """把一行明细并入「SKU × 日期」索引。
+
+    **逐条追加，不按日期合并**（2026-12-07）：行内编辑/删除要凭 detail_id 定位唯一一条
+    purchase_plan_details，同一 (客户, 产品, 日期) 的多条明细若被合并成一条，
+    前端点「编辑」会改错行。故键改为 detail_id，日期只作为排序/展示字段。
+
+    同时下发 `shipped_qty`：状态守卫按**出货量**判定（owner 2026-12-07 裁定），
+    而 `status` / `produced_qty` 是**生产量**口径（既有「已出清」标签用），
+    两者数据源不同（StockOut vs DailyProductionRecord），必须分别下发，
+    否则前端会出现「标签说已出清、按钮却可点」的矛盾。
+    """
+    bucket = prod_cust_date_map.setdefault(sku_key, {})
+    bucket[detail_id] = {
+        'detail_id': detail_id,
+        'date': date_str, 'day': dt.day if dt else 0,
+        'weekday': _py_weekday_to_js(py_wd),
+        'qty': qty, 'customer': customer_name, 'status': status,
+        'factory': factory,
+        'produced_qty': produced_qty,
+        'shipped_qty': shipped_qty,
+    }
 
 
 def _accumulate_customer_product(product_summary: dict, inventory_map: dict, *, customer_id: int,
@@ -500,18 +562,23 @@ def _accumulate_customer_product(product_summary: dict, inventory_map: dict, *, 
         ps['warning'] = True
 
 
-def _aggregate_monthly_rows(rows, detail_produced_map, inventory_map) -> tuple[dict, dict, dict, dict]:
+def _aggregate_monthly_rows(rows, detail_produced_map, inventory_map, detail_shipped_map=None) -> tuple[dict, dict, dict, dict]:
     """单次遍历完成全部聚合：日期 / SKU / SKU日期索引 / 客户产品级。
 
     返回 (by_date, by_key, prod_cust_date_map, product_summary)。
 
     工厂维度：每行带 factory（来自 product.factory，缺失归 UNSPEC_FACTORY）。
     按日/按 SKU/按客户出口都附带工厂信息，前端据此本地拆分，无需二次请求。
+
+    detail_shipped_map：{detail_id: 出货量}（FIFO 实时分配，StockOut 口径），
+    只喂给 sku_date_index 供状态守卫用。缺省 None 视为全 0 —— 既有调用方与
+    测试（只关心日期/SKU/客户聚合）无需改动。
     """
     by_date: dict[str, dict] = {}
     by_key: dict[str, dict] = {}
-    _prod_cust_date_map: dict[str, dict[str, dict]] = {}
+    _prod_cust_date_map: dict[str, dict[int, dict]] = {}
     product_summary: dict[tuple, dict] = {}
+    shipped_map = detail_shipped_map or {}
 
     for row in rows:
         dt = row.plan_date
@@ -533,7 +600,8 @@ def _aggregate_monthly_rows(rows, detail_produced_map, inventory_map) -> tuple[d
                         customer_name=customer_name, factory=factory, qty=qty, prod_qty=prod_qty, remain=remain)
         _accumulate_sku_date_index(_prod_cust_date_map, sku_key=sku_key, date_str=date_str, dt=dt,
                                    py_wd=py_wd, customer_name=customer_name, status=status,
-                                   factory=factory, qty=qty)
+                                   factory=factory, qty=qty, detail_id=row.detail_id,
+                                   produced_qty=prod_qty, shipped_qty=shipped_map.get(row.detail_id, 0))
         _accumulate_customer_product(product_summary, inventory_map, customer_id=row.customer_id,
                                      customer_name=customer_name, product_name=product_name,
                                      factory=factory, qty=qty, prod_qty=prod_qty, remain=remain)
@@ -667,17 +735,22 @@ async def get_monthly_aggregated(db: AsyncSession, year: int, month: int, custom
 
     detail_produced_map, fifo_degraded = await _build_fifo_produced_map_from_rows(db, rows, plan_month)
 
+    # 出货量映射（状态守卫判据，owner 2026-12-07 裁定按出货量）：与 update_detail /
+    # delete_detail 用的同一套 FIFO，改/删后的重分配风险正源于此。生产量口径只喂
+    # 「已出清」标签，两者数据源不同（StockOut vs DailyProductionRecord）必须分开取。
+    detail_shipped_map, shipped_degraded = await _build_fifo_shipped_map_from_rows(db, rows, plan_month)
+
     inventory_map = await _get_inventory_map(db)
 
     # ---- 单次遍历完成全部聚合 ----
     by_date, by_key, _prod_cust_date_map, product_summary = _aggregate_monthly_rows(
-        rows, detail_produced_map, inventory_map
+        rows, detail_produced_map, inventory_map, detail_shipped_map
     )
 
     rows_list = _build_monthly_rows_list(by_date, month)
     sku_summary = _build_sku_summary_list(by_key)
 
-    # sku_date_index
+    # sku_date_index：逐条列出明细（键为 detail_id），按日期升序
     sku_date_index = {}
     for k, dm in _prod_cust_date_map.items():
         sku_date_index[k] = sorted(dm.values(), key=lambda x: x['date'])
@@ -690,6 +763,9 @@ async def get_monthly_aggregated(db: AsyncSession, year: int, month: int, custom
         'rows': rows_list, 'sku_summary': sku_summary, 'sku_date_index': sku_date_index,
         'customers': customers, 'customer_totals': customer_totals,
         'fifo_degraded': fifo_degraded, 'inventory_degraded': inventory_map.degraded,
+        # 出货量降级：守卫判据不可信时前端必须知道，否则会把「查询挂了」当成
+        # 「这行没出货」而放开编辑/删除按钮（与 fifo_degraded 同一套降级语义）。
+        'shipped_degraded': shipped_degraded,
     }
 
 
