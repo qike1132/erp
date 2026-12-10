@@ -307,7 +307,9 @@ describe('ReportView —— 单行工具条', () => {
   it('内容区不再有页面标题（标题只在侧边导航，2026-12-09 反馈删除）', () => {
     const w = mountView()
 
-    expect(w.find('.rp-toolbar h1').exists()).toBe(false)
+    // 断言整个内容区容器无 h1，而不只是 .rp-toolbar 内：
+    // 需求是「删内容区顶部的标题」，把 h1 挪到工具栏外面加回来同样算回归。
+    expect(w.find('.page-card-main h1').exists()).toBe(false)
     expect(w.find('.rp-title').exists()).toBe(false)
   })
 

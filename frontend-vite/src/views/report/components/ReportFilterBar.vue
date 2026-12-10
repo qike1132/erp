@@ -1,15 +1,21 @@
 <template>
   <div class="rp-filter-bar">
+    <!-- 宽度必须走内联 style：UiSelect 的根是 reka-ui 的多层组件套壳（ComboboxRoot →
+         PopperRoot → Primitive），scoped 的 data-v 属性不会穿过组件边界落到根 div 上，
+         写 .rp-select{width:180px} 在浏览器里一条都不生效（实测 2026-12-10）。
+         内联 style 走 attrs fallthrough，能正常落到根节点（/product 同款做法）。 -->
     <UiSelect
       v-model="filters.customer"
       label="客户筛选"
       placeholder="全部客户"
-      class="rp-select"
+      style="width: 180px; flex-shrink: 0"
       :options="customerOptions"
     />
 
     <div class="rp-field">
-      <!-- F4：label 提供可访问名（placeholder 只是视觉提示，不能当名字） -->
+      <!-- 可访问名由 UiSearchInput 的 :aria-label="placeholder" 提供（该组件暂无 label prop）。
+           placeholder 是字段值举例而非控件名，比 UiInput 的显式 label 弱一档；
+           若后续 UiSearchInput 补上 label prop，这里应切过去。 -->
       <UiSearchInput
         v-model="filters.product"
         placeholder="产品名 / SKU / 订单号"
@@ -79,12 +85,10 @@ const emit = defineEmits<{
 
 /* UiSelect 默认 16px 字 + 10px 上下内边距，实际渲染 48px；与 44px 的搜索框并排会参差。
    按 /product 的既有做法显式定高 + line-height:1 对齐（ProductTable.vue:219）。
-   字号/底色仍对齐系统输入控件的共同口径（14px / slate-50），不回归 16px/白底。 */
-.rp-select {
-  width: 180px;
-  flex-shrink: 0;
-}
-.rp-select :deep(.ui-select-input) {
+   字号/底色仍对齐系统输入控件的共同口径（14px / slate-50），不回归 16px/白底。
+   ⚠️ 必须从 .rp-filter-bar（本组件根，带 data-v）出发用 :deep() 穿透到 UiSelect 内部；
+   不能写成 .rp-select :deep(...) —— .rp-select 是子组件根上的类，跨组件边界拿不到 scope 属性。 */
+.rp-filter-bar :deep(.ui-select-input) {
   height: 44px;
   min-height: 44px;
   padding: 0 2.5rem 0 1rem;
