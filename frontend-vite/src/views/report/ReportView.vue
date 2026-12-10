@@ -1,13 +1,9 @@
 <template>
   <div class="rp-container">
     <div class="page-card page-card-main">
-      <!-- 单行工具条：标题 · 维度 tab · 筛选与动作（原先是 tab 独占一个卡片头、筛选独占一行） -->
+      <!-- 单行工具条：维度 tab · 筛选与动作（页面标题已按 2026-12-09 反馈删除，
+           标题只在侧边导航出现；tab 组自然顶到工具栏最左） -->
       <div class="rp-toolbar">
-        <div class="rp-title">
-          <FontAwesomeIcon icon="chart-line" aria-hidden="true" />
-          <h1>报表流水</h1>
-        </div>
-
         <ReportTabGroup :model-value="activeTab" @change="onTabChange" />
 
         <ReportFilterBar
@@ -336,31 +332,19 @@ async function exportReport() {
   flex-direction: column;
   box-sizing: border-box;
 }
+/* 工具栏：tab 组靠左、筛选与动作靠右（space-between）。
+   2026-12-09：删标题后仍保留 10px 20px 内边距 —— 左边缘与标题起点一致，tab 组自然贴左。
+   **不要**改成给筛选区 flex:1 + 查询按钮 margin-left:auto：auto 外边距会吃掉剩余空间，
+   把按钮挤到下一行（1440 屏实测两行 → 单行需 space-between）。 */
 .rp-toolbar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
   padding: 10px 20px;
   min-height: 62px;
   border-bottom: 1px solid var(--color-border-light, #f0f2f5);
   flex-shrink: 0;
-}
-.rp-title {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  flex-shrink: 0;
-}
-.rp-title svg {
-  width: 18px;
-  height: 18px;
-  color: var(--color-primary-600);
-}
-.rp-title h1 {
-  font-size: var(--fs-body);
-  font-weight: 700;
-  color: var(--color-text);
-  white-space: nowrap;
 }
 </style>

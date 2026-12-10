@@ -258,11 +258,13 @@ describe('ReportTabGroup —— 维度 tab', () => {
 })
 
 describe('ReportFilterBar —— 系统控件与动作', () => {
-  it('客户下拉与产品输入都用系统组件，查询/重置/导出 都在', () => {
+  it('客户下拉与关键词框都用系统组件，查询/重置/导出 都在', () => {
     const w = mountFilterBar()
 
     expect(w.findComponent({ name: 'UiSelect' }).exists()).toBe(true)
-    expect(w.findComponent({ name: 'UiInput' }).exists()).toBe(true)
+    // 2026-12-09：关键词框由 UiInput 换成 UiSearchInput（列表页搜索框的统一口径，
+    // 带搜索图标与一键清空），与 /stock、/product、/purchase-plan 等 8 处同款。
+    expect(w.findComponent({ name: 'UiSearchInput' }).exists()).toBe(true)
     expect(w.find('[aria-label="查询"]').exists()).toBe(true)
     expect(w.find('[aria-label="重置"]').exists()).toBe(true)
     expect(w.find('[aria-label="导出"]').exists()).toBe(true)
@@ -281,9 +283,9 @@ describe('ReportFilterBar —— 系统控件与动作', () => {
   it('产品名输入写回 model（受控）', async () => {
     const w = mountFilterBar()
 
-    // F4（2026-12-04 审核）：UiInput 不再拿 placeholder 当可访问名，
-    // 该输入的可访问名现在是显式 label（placeholder 只作视觉提示）。
-    await w.find('input[aria-label="产品筛选"]').setValue('鲨鱼')
+    // F4（2026-12-04 审核）：输入控件不拿 placeholder 当可访问名。
+    // UiSearchInput 目前仍以 placeholder 作 aria-label，故按 placeholder 定位。
+    await w.find('input[placeholder="产品名 / SKU / 订单号"]').setValue('鲨鱼')
 
     expect((w.props('filters') as { product: string }).product).toBe('鲨鱼')
   })
@@ -302,8 +304,14 @@ describe('ReportFilterBar —— 系统控件与动作', () => {
 })
 
 describe('ReportView —— 单行工具条', () => {
-  it('工具条里有页面标题', () => {
-    expect(mountView().find('.rp-toolbar h1').text()).toBe('报表流水')
+  it('内容区不再有页面标题（标题只在侧边导航，2026-12-09 反馈删除）', () => {
+    const w = mountView()
+
+    // 断言全树无 h1，而不只是工具栏或内容区容器内：
+    // 需求是「删内容区顶部的标题元素」，把 h1 挪到 .rp-toolbar 外、.page-card-main 外
+    // 甚至 .rp-container 顶部加回来，同样算回归。ReportView 全树与子组件均不渲染 h1。
+    expect(w.findAll('h1')).toHaveLength(0)
+    expect(w.find('.rp-title').exists()).toBe(false)
   })
 
   it('tab 组、筛选、导出在同一行（同一工具条容器内）', async () => {
