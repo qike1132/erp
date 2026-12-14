@@ -89,6 +89,20 @@ async function fetchAllStaged<T>(
   return all
 }
 
+/**
+ * 暂存列表日期 → StagedItem.date 的归一（只取 `YYYY-MM-DD`）。
+ *
+ * StagedItem.date 会被**原样**放进批量建单 payload（useStagedItems 的
+ * `order_date: i.date`），而后端 `_resolve_order_date` 只接受 `%Y-%m-%d`。
+ * 2026-12-14 缺陷：staging_order.to_dict 曾返回展示格式 `YYYY-MM-DD HH:MM`，
+ * 导入条目提交时每个客户分组整组失败「订单时间格式错误…（0/6）」。
+ * 后端已改为日期-only，这里再挡一道：旧版后端/缓存响应带时分时同样不炸。
+ */
+function normalizeStagedDate(raw: string | null | undefined): string {
+  const s = String(raw ?? '').trim()
+  return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : ''
+}
+
 function toStagedOrder(i: StagingOrderItem): StagedItem {
   return {
     uid: genUid(),
@@ -98,7 +112,7 @@ function toStagedOrder(i: StagingOrderItem): StagedItem {
     productId: i.product_id,
     productName: i.product_name,
     quantity: i.quantity,
-    date: i.order_date,
+    date: normalizeStagedDate(i.order_date),
     note: i.note,
     deductStock: i.deduct_stock,
     deductQuantity: i.deduct_quantity || 0,
@@ -116,7 +130,7 @@ function toStagedStockin(i: StagingStockinItem): StagedItem {
     productId: i.product_id,
     productName: i.product_name,
     quantity: i.quantity,
-    date: i.stockin_date,
+    date: normalizeStagedDate(i.stockin_date),
     note: i.note,
     deductStock: false,
     deductQuantity: 0,

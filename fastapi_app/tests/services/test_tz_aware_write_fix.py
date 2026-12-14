@@ -129,5 +129,24 @@ def test_staging_order_to_dict_renders_in_beijing():
 
     d = so.to_dict()
 
-    assert d['order_date'] == '2026-10-13 08:30'
+    # order_date 是**日期-only** 契约（与 staging_stock_in/out 同口径）：前端把它
+    # 原样放进批量建单 payload，后端 _resolve_order_date 只接受 YYYY-MM-DD。
+    # 2026-12-14 缺陷：曾返回展示格式 '2026-10-13 08:30'，导入条目提交整组失败
+    # 「订单时间格式错误…（0/6）」。
+    assert d['order_date'] == '2026-10-13'
     assert d['created_at'] == '2026-10-13 08:30:15'
+
+
+def test_staging_order_to_dict_date_is_consumable_by_batch_create():
+    """to_dict().order_date 必须能被批量建单的解析器直接消费（跨模块契约）。"""
+    from fastapi_app.services.order_batch_create import _resolve_order_date
+    from fastapi_app.shared_models import StagingOrder
+
+    # 北京 2026-12-14 13:32 = UTC 05:32；北京时间下日历日与时分都不该丢
+    so = StagingOrder(order_date=datetime(2026, 12, 14, 5, 32, tzinfo=UTC))
+
+    raw = so.to_dict()['order_date']
+    assert raw == '2026-12-14'
+    # 不抛 ValueError（旧格式 '2026-12-14 13:32' 会抛）
+    resolved = _resolve_order_date(raw)
+    assert resolved.astimezone(_BJ).date().isoformat() == '2026-12-14'

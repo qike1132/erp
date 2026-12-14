@@ -57,7 +57,11 @@ class StagingOrder(Base):
         return {
             'id': self.id,
             'customer': self.customer,
-            'order_date': fmt_business(self.order_date),
+            # 日期-only，与 staging_stock_in/out.to_dict 同口径：该字段被前端
+            # 原样放进批量建单 payload（/aux/batch-submit-orders 的 order_date
+            # 只接受 YYYY-MM-DD）。2026-12-14 缺陷：曾渲染成展示格式
+            # '%Y-%m-%d %H:%M'，导入条目提交时整组报「订单时间格式错误…（0/6）」。
+            'order_date': fmt_business(self.order_date, '%Y-%m-%d'),
             'product_name': self.product_name,
             'product_barcode': self.product_barcode or '',
             'product_id': self.product_id,

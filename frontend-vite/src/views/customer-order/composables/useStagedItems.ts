@@ -81,7 +81,10 @@ export function useStagedItems() {
       deduct_stock: i.deductStock || false,
       deduct_quantity: i.deductQuantity || 0,
       note: i.note || '',
-      order_date: i.date || '',
+      // 后端 _resolve_order_date 只接受 YYYY-MM-DD（带时分整组拒绝，
+      // 2026-12-14「订单时间格式错误…（0/6）」）。暂存日期在入口已归一，
+      // 这里再截一次，兜住任何来源（OCR/手工/旧缓存）的带时分值。
+      order_date: (i.date || '').slice(0, 10),
       // 分批出货计划（2026-10-06 v2）：空数组 = 无计划；各批总和已在前端排满校验
       shipment_plans: i.shipmentPlans.map((s) => ({ plan_date: s.date, quantity: s.quantity, note: s.note || '' })),
     }))
