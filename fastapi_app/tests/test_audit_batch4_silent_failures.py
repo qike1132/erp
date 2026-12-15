@@ -98,64 +98,6 @@ def test_registration_date_default_is_business_today():
     assert getattr(default.arg, '__module__', '') == 'fastapi_app.core.business_time'
 
 
-def test_create_registration_uses_business_today(monkeypatch):
-    """写入侧（_commands.create_registration）必须用 business_today，而不是 UTC 日期。"""
-    import inspect
-
-    from fastapi_app.services.material_registration import _commands
-
-    src = inspect.getsource(_commands.create_registration)
-    assert 'business_today()' in src
-    assert 'datetime.now(UTC)' not in src, '写入侧仍在用 UTC 日界（P1-9）'
-
-
-@pytest.mark.asyncio
-async def test_stats_trend_buckets_by_business_timezone(monkeypatch):
-    """趋势图的日期骨架与 SQL 日界都必须是 Asia/Shanghai（与写入侧同边界）。"""
-    import datetime as dt
-
-    from fastapi_app.services.material_registration import _queries
-
-    fixed = dt.date(2026, 1, 2)
-    monkeypatch.setattr(_queries, 'business_today', lambda: fixed)
-
-    captured: list[str] = []
-
-    class _FakeResult:
-        def all(self):
-            return []
-
-        def scalars(self):
-            return self
-
-        def unique(self):
-            return self
-
-        def scalar(self):
-            return 0
-
-    class _FakeDB:
-        async def execute(self, stmt):
-            # 用 literal_binds 编译：AT TIME ZONE 的时区是绑定参数，str(stmt) 里只有 :param
-            try:
-                captured.append(str(stmt.compile(compile_kwargs={'literal_binds': True})))
-            except Exception:  # pragma: no cover - 编译不了就退回原样
-                captured.append(str(stmt))
-            return _FakeResult()
-
-    payload = await _queries.get_stats_trend(_FakeDB(), days=2)
-    trend = payload['trend']
-
-    joined = '\n'.join(captured)
-    assert "AT TIME ZONE 'Asia/Shanghai'" in joined, (
-        '趋势 SQL 仍按 UTC 取日界 —— 与写入侧 business_today() 差一天（P1-9）'
-    )
-    assert "AT TIME ZONE 'UTC'" not in joined
-    # 日期骨架以业务时区的今天收尾（days=2 → 3 个点：T-2、T-1、T）
-    assert trend[-1]['date'] == '2026-01-02', trend
-    assert trend[0]['date'] == '2025-12-31', trend
-
-
 # ---------------------------------------------------------------- P1-13 cron 超时
 
 

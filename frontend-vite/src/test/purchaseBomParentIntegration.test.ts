@@ -30,9 +30,6 @@ vi.mock('@/api', () => ({
     saveFactoryEdits: vi.fn(),
     summaryPrint: vi.fn(),
     supplierSummaryExport: vi.fn(),
-    products: vi.fn(),
-    searchSuggestions: vi.fn(),
-    calculate: vi.fn(),
   },
 }))
 

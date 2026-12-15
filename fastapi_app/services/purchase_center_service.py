@@ -69,12 +69,7 @@ from fastapi_app.services.purchase_order_query import (  # noqa: F401
     get_unprocessed_orders,
 )
 from fastapi_app.services.purchase_product_service import (  # noqa: F401
-    calculate_material,
     get_product_bom,
-    get_products,
-    get_products_batch_bom,
-    get_products_statistics,
-    get_search_suggestions,
     product_has_bom,
     save_product_bom,
 )

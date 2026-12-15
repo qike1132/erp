@@ -45,11 +45,6 @@ export interface AuxActionResponse {
   message?: string
 }
 
-export interface AvailablePurchaseOrdersResponse {
-  success?: boolean
-  orders?: Array<Record<string, unknown>>
-}
-
 export interface AvailableShipmentResponse {
   order_quantity?: number
   shipped_quantity?: number
@@ -367,10 +362,6 @@ export interface BatchAvailableItem {
   available_quantity?: number
 }
 
-export interface BatchCaseMovementRequest {
-  movements: Array<Record<string, unknown>>
-}
-
 export interface BatchCompleteResponse {
   success?: boolean
   message?: string
@@ -550,14 +541,6 @@ export interface Body_async_restore_server_backup_api_v1_backup_async_restore_by
   password?: string | null
 }
 
-export interface Body_batch_import_case_stockins_api_v1_batch_import_case_stockins_post {
-  file: string
-}
-
-export interface Body_batch_import_case_stockouts_api_v1_batch_import_case_stockouts_post {
-  file: string
-}
-
 export interface Body_batch_import_comprehensive_api_v1_batch_import_comprehensive_post {
   file: string
 }
@@ -655,188 +638,6 @@ export interface CacheClearResponse {
   success: boolean
   deleted?: number
   pattern?: string
-}
-
-export interface CalculateMaterialRequest {
-  orders: Array<MaterialOrderItem>
-}
-
-export interface CaseActionResponse {
-  success: boolean
-  message?: string
-}
-
-export interface CaseBatchFailedItem {
-  index: number
-  error?: string
-}
-
-export interface CaseBatchMovementResponse {
-  success: boolean
-  results?: Array<Record<string, unknown>>
-  failed?: Array<CaseBatchFailedItem>
-}
-
-export interface CaseForProductRequest {
-  product_id: number
-}
-
-export interface CaseInventoryNode {
-  id: number
-  name?: string
-  barcode?: string
-  image?: string
-  unit?: string
-  product_id?: number | null
-  parent_id?: number | null
-  qty_per_set?: number
-  initial_stock?: number
-  current_stock?: number
-  total_in?: number
-  total_out?: number
-  children?: Array<CaseItemOut>
-}
-
-export interface CaseInventoryResponse {
-  inventory?: Array<CaseInventoryNode>
-  total?: number
-  page?: number
-  per_page?: number
-  pages?: number
-  stats?: CaseInventoryStats | null
-}
-
-export interface CaseInventoryStats {
-  total_items?: number
-  total_stock?: number
-  total_in?: number
-  total_out?: number
-}
-
-export interface CaseItemCreate {
-  name?: string | null
-  barcode?: string | null
-  image?: string | null
-  unit?: string | null
-  product_id?: number | null
-  parent_id?: number | null
-  qty_per_set?: number
-  initial_stock?: number
-}
-
-export interface CaseItemCreateResponse {
-  success: boolean
-  message?: string
-  id?: number
-}
-
-export interface CaseItemListResponse {
-  items?: Array<CaseItemOut>
-  total?: number
-  page?: number
-  per_page?: number
-  pages?: number
-}
-
-export interface CaseItemOut {
-  id: number
-  name?: string
-  barcode?: string
-  image?: string
-  unit?: string
-  product_id?: number | null
-  parent_id?: number | null
-  qty_per_set?: number
-  initial_stock?: number
-  current_stock?: number
-  total_in?: number
-  total_out?: number
-}
-
-export interface CaseItemUpdate {
-  name?: string | null
-  barcode?: string | null
-  image?: string | null
-  unit?: string | null
-  parent_id?: number | null
-  qty_per_set?: number | null
-}
-
-export interface CaseMovementCreate {
-  case_id: number
-  direction: string
-  quantity: number
-  movement_date?: string
-  customer?: string
-  note?: string
-}
-
-export interface CaseMovementCreateResponse {
-  success: boolean
-  movement_no?: string
-  id?: number
-}
-
-export interface CaseMovementListResponse {
-  movements?: Array<CaseMovementOut>
-  total?: number
-  pages?: number
-  current_page?: number
-}
-
-export interface CaseMovementOut {
-  id: number
-  case_id?: number
-  case_name?: string
-  case_barcode?: string
-  direction?: string
-  movement_no?: string
-  quantity?: number
-  customer?: string
-  movement_date?: string
-  note?: string
-  create_time?: string
-}
-
-export interface CaseMovementUpdate {
-  quantity?: number | null
-  movement_date?: string | null
-  customer?: string | null
-  note?: string | null
-}
-
-export interface CaseProductItem {
-  id: number
-  name?: string
-  barcode?: string
-  part_count?: number
-  has_parts?: boolean
-}
-
-export interface CaseProductListResponse {
-  products?: Array<CaseProductItem>
-  total?: number
-  page?: number
-  per_page?: number
-  pages?: number
-}
-
-export interface CaseSearchItem {
-  id: number
-  name?: string
-  barcode?: string
-  current_stock?: number
-  parent_id?: number | null
-}
-
-export interface CaseTreeResponse {
-  main: CaseItemOut
-  parts?: Array<CaseItemOut>
-}
-
-export interface CategoriesResponse {
-  success?: boolean
-  categories?: Record<string, unknown>
 }
 
 export interface ChangeLogEntry {
@@ -1072,16 +873,6 @@ export interface ExportCompletedRequest {
   end_date?: string | null
 }
 
-export interface ExportRequest {
-  order_no?: string
-  supplier?: string
-  customer_name?: string
-  material_category?: string
-  start_date?: string
-  end_date?: string
-  scope?: "all" | "progress" | "history"
-}
-
 export interface FabricItem {
   part_name?: string | null
   id?: number | null
@@ -1299,75 +1090,6 @@ export interface LoginResponse {
   access_token?: string | null
   token_type?: string
   user?: UserInfoResponse | null
-}
-
-export interface MaterialCalcRow {
-  name?: string
-  material_name?: string
-  material_code?: string
-  specification?: string
-  total_quantity?: number
-  unit?: string
-  supplier_name?: string
-}
-
-export interface MaterialCalcScopeGroup {
-  product_id: number
-  product_name?: string
-  role_id?: number | null
-  role_name?: string
-  quantity?: number
-  filling?: Array<MaterialCalcRow>
-  fabric?: Array<MaterialCalcRow>
-  accessory?: Array<MaterialCalcRow>
-  packaging?: Array<MaterialCalcRow>
-}
-
-export interface MaterialCalculateResponse {
-  success?: boolean
-  filling?: Array<unknown>
-  fabric?: Array<unknown>
-  accessory?: Array<unknown>
-  packaging?: Array<unknown>
-  groups?: Array<MaterialCalcScopeGroup>
-  total_categories?: Record<string, unknown> | null
-  message?: string | null
-}
-
-export interface MaterialOrderItem {
-  product_id: number
-  quantity: number
-}
-
-export interface MaterialRegistrationCreate {
-  purchase_order_id: number
-  remark?: string | null
-  items?: Array<MaterialRegistrationItemCreate>
-}
-
-export interface MaterialRegistrationItemCreate {
-  order_item_id?: number | null
-  material_code?: string | null
-  material_name: string
-  specification?: string | null
-  unit?: string | null
-  ordered_quantity: number
-  received_quantity?: number
-  material_category?: string | null
-  supplier_name?: string | null
-  remark?: string | null
-}
-
-export interface MaterialRegistrationItemUpdate {
-  id: number
-  received_quantity?: number | null
-  remark?: string | null
-}
-
-export interface MaterialRegistrationUpdate {
-  status?: string | null
-  remark?: string | null
-  items?: Array<MaterialRegistrationItemUpdate> | null
 }
 
 export interface MissingBomProduct {
@@ -2019,11 +1741,6 @@ export interface ProductSearchItem {
   current_stock?: number
 }
 
-export interface ProductStatisticsResponse {
-  success?: boolean
-  statistics?: Record<string, unknown> | null
-}
-
 export interface ProductStockInfo {
   product_id: number
   name: string
@@ -2250,11 +1967,6 @@ export interface PurchaseOrderItemPriceUpdate {
   unit_price: number
 }
 
-export interface PurchaseOrderItemsResponse {
-  success?: boolean
-  items?: Array<Record<string, unknown>>
-}
-
 export interface PurchaseOrderListResponse {
   success?: boolean
   orders?: Array<Record<string, unknown>>
@@ -2407,34 +2119,8 @@ export interface QuickFilterResponse {
   quick_filters?: Record<string, number>
 }
 
-export interface ReceiveMaterialRequest {
-  received_quantity: number
-  remark?: string | null
-}
-
 export interface RefreshRequest {
   refresh_token?: string | null
-}
-
-export interface RegistrationDetailResponse {
-  success?: boolean
-  registration: Record<string, unknown>
-}
-
-export interface RegistrationHistoryResponse {
-  success?: boolean
-  registrations?: Array<Record<string, unknown>>
-  total?: number
-  pages?: number
-  current_page?: number
-}
-
-export interface RegistrationListResponse {
-  success?: boolean
-  registrations: Array<Record<string, unknown>>
-  total: number
-  pages: number
-  current_page: number
 }
 
 export interface ReportExportRequest {
@@ -2534,18 +2220,6 @@ export interface SavedQueryResponse {
   success?: boolean
   queries?: Array<Record<string, unknown>>
   query?: Record<string, unknown> | null
-}
-
-export interface SearchSuggestionItem {
-  id: number
-  name: string
-  barcode?: string | null
-  has_bom?: boolean | null
-}
-
-export interface SearchSuggestionResponse {
-  success?: boolean
-  suggestions?: Array<SearchSuggestionItem>
 }
 
 export interface ShipmentCreate {
@@ -2778,16 +2452,6 @@ export interface StagingValidateResponse {
   error_count?: number
 }
 
-export interface StatsDistributionResponse {
-  success?: boolean
-  distribution?: Array<Record<string, unknown>>
-}
-
-export interface StatsOverviewResponse {
-  success?: boolean
-  overview?: Record<string, unknown>
-}
-
 export interface StatusLogResponse {
   success?: boolean
   logs?: Array<Record<string, unknown>>
@@ -2881,11 +2545,6 @@ export interface SuggestionResponse {
   suggestions?: Array<Record<string, unknown>>
 }
 
-export interface SuggestionsResponse {
-  success?: boolean
-  suggestions?: Array<string>
-}
-
 export interface SupplierActionResponse {
   success?: boolean
   message: string
@@ -2897,39 +2556,6 @@ export interface SupplierCreate {
   phone?: string | null
   address?: string | null
   remark?: string | null
-}
-
-export interface SupplierDetailGroup {
-  supplier_name: string
-  items: Array<SupplierDetailMat>
-  total_ordered: number
-  total_received: number
-  pct: number
-}
-
-export interface SupplierDetailMat {
-  name: string
-  ordered: number
-  received: number
-  remaining: number
-  pct: number
-  sub_items: Array<SupplierDetailSubItem>
-  unit: string
-  spec: string
-}
-
-export interface SupplierDetailResponse {
-  success?: boolean
-  supplier_groups?: Array<SupplierDetailGroup>
-  total_ordered?: number
-  total_received?: number
-  total_pct?: number
-}
-
-export interface SupplierDetailSubItem {
-  id: number
-  ordered: number
-  received: number
 }
 
 export interface SupplierExportOrderQuantity {
@@ -3064,6 +2690,14 @@ export interface TodoItem {
 export interface TodoListResponse {
   success?: boolean
   data?: Array<TodoItem>
+}
+
+export interface TrendResponse {
+  success?: boolean
+  start_date?: string
+  end_date?: string
+  departments?: Array<string>
+  days?: Array<Record<string, unknown>>
 }
 
 export interface UnprocessedOrdersResponse {
@@ -3229,24 +2863,6 @@ export interface customer_sampling_ActionResponse {
   file_id?: number | null
   url?: string | null
   thumbnail_url?: string | null
-}
-
-export interface daily_production_TrendResponse {
-  success?: boolean
-  start_date?: string
-  end_date?: string
-  departments?: Array<string>
-  days?: Array<Record<string, unknown>>
-}
-
-export interface material_registration_ActionResponse {
-  success?: boolean
-  message: string
-}
-
-export interface material_registration_TrendResponse {
-  success?: boolean
-  trend?: Array<Record<string, unknown>>
 }
 
 export interface order_OrderActionResponse {

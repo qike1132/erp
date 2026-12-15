@@ -72,8 +72,6 @@ class StockEvent:
     BATCH_NO_UPDATED = "batch_no_updated"
     BATCH_COMPLETED = "batch_completed"
     SHIPMENT_COMPLETED = "shipment_completed"
-    MATERIAL_UPDATED = "material_updated"
-    CASE_STOCK_CHANGED = "case_stock_changed"
 
 
 EVENT_DISPLAY_MESSAGES = {
@@ -86,8 +84,6 @@ EVENT_DISPLAY_MESSAGES = {
     "batch_no_updated": "批次号已更新",
     "batch_completed": "批次已完成",
     "shipment_completed": "订单出货已完成",
-    "material_updated": "物料数据已更新",
-    "case_stock_changed": "皮套仓储数据已更新",
 }
 
 # 实时事件的服务端授权边界。未知事件默认拒绝，新增事件必须同步登记权限码。
@@ -119,8 +115,6 @@ _EVENT_REQUIRED_PERMISSIONS: dict[str, tuple[str, ...]] = {
     StockEvent.BATCH_NO_UPDATED: ('batch_manage', 'order_manage'),
     StockEvent.BATCH_COMPLETED: ('batch_manage', 'order_manage'),
     StockEvent.SHIPMENT_COMPLETED: ('order_manage', 'beile_order_view', 'stockout_manage'),
-    StockEvent.MATERIAL_UPDATED: ('product_manage', 'material_registration'),
-    StockEvent.CASE_STOCK_CHANGED: ('case_manage',),
 }
 _WS_SEND_TIMEOUT_SECONDS = 2.0
 

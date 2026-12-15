@@ -4,7 +4,7 @@
     "n_plus_one": 0,
     "bare_except": 0,
     "test_db_isolation": 0,
-    "function_length": 27,
+    "function_length": 25,
     "vue_component_length": 4,
     "ts_module_length": 4,
     "service_commit": 10,
@@ -17,7 +17,7 @@
     "pip_audit": 0,
     "nosec_budget": 79,
     "bandit": 19,
-    "semantic_guards": 44,
+    "semantic_guards": 40,
     "layering": 13
   }
 }

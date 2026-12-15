@@ -14,8 +14,11 @@ from scripts.prod_audit.layers.l5_api_contract import (
 )
 
 # 评审逐条判定为口径噪声的名字（死模型 / 同名不同物 / 命名撞车 / 适配器产物 / 只活在测试里）
+# 注：TrendResponse 的撞名已随「删除 /material、/material-calculator、/case」下线
+# material_registration.TrendResponse 而消失（daily_production.TrendResponse 与前端字段集
+# 一致，不再被剔除）；这里改用仍撞名的 ProductListResponse（product.py 与
+# purchase_center.py 同名不同字段）作为「撞名模型被剔除」的锚点。
 _KNOWN_NOISE = {
-    "TrendResponse",              # 后端同名撞车
     "FabricItem",                 # 同名不同物
     "NavItem", "NavSection",      # 前端适配器产物
     "FactorySummarySaveRequest",  # 死模型当基准（活模型在 endpoints/**/schemas.py）
@@ -46,4 +49,5 @@ def test_l5_extractor_excludes_dead_and_colliding_models():
     inst = L5ApiContract.__new__(L5ApiContract)
     models = inst._extract_pydantic_models()
     assert models, "提取器不应为空"
-    assert "TrendResponse" not in models, "撞名的后端模型应被剔除"
+    assert "ProductListResponse" not in models, "撞名的后端模型应被剔除"
+    assert "TrendResponse" in models, "唯一同名且字段一致的模型应保留（撞名已随下线消除）"

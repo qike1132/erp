@@ -64,12 +64,6 @@ PERMISSIONS_CONFIG = {
             {'code': 'batch_import', 'name': '批量导入'},
         ]
     },
-    'case': {
-        'module_name': '皮套管理',
-        'icon': 'fa-suitcase',
-        'parent': {'code': 'case_manage', 'name': '皮套管理'},
-        'children': []
-    },
     'report': {
         'module_name': '报表统计',
         'icon': 'fa-chart-bar',

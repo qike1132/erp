@@ -26,8 +26,6 @@ _YM = f"year={datetime.now().year}&month={datetime.now().month}"
 SMOKE_TESTS = [
     ("采购中心", "GET", "/api/v1/purchase-center/orders", None),
     ("供应商管理", "GET", "/api/v1/suppliers/list", None),
-    ("物料计算器", "GET", f"/api/v1/plans/list?{_YM}", None),
-    ("来料登记", "GET", "/api/v1/material-registrations/registrations", None),
     ("核心业务", "GET", "/api/v1/dashboard/stats", None),
     ("产品清单", "GET", "/api/v1/products/list", None),
     ("客户订单", "GET", "/api/v1/orders/list", None),
@@ -37,7 +35,6 @@ SMOKE_TESTS = [
     ("数据查询", "GET", "/api/v1/products/search", None),
     ("订单查询", "GET", "/api/v1/orders/list", None),
     ("报表管理", "GET", "/api/v1/reports/order-logs", None),
-    ("皮套管理", "GET", "/api/v1/cases/items", None),
     ("系统管理", "GET", "/api/v1/permissions/list", None),
     ("用户管理", "GET", "/api/v1/users/list", None),
     ("客户管理", "GET", "/api/v1/customers/list", None),

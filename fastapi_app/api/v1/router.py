@@ -8,14 +8,12 @@ from fastapi_app.api.v1.endpoints.auth import router as auth_router
 from fastapi_app.api.v1.endpoints.auxiliary import router as auxiliary_router
 from fastapi_app.api.v1.endpoints.backup import router as backup_router
 from fastapi_app.api.v1.endpoints.batch import router as batch_router
-from fastapi_app.api.v1.endpoints.case_endpoint import router as case_router
 from fastapi_app.api.v1.endpoints.customer import router as customer_router
 from fastapi_app.api.v1.endpoints.customer_sampling import router as customer_sampling_router
 from fastapi_app.api.v1.endpoints.daily_production import router as daily_production_router
 from fastapi_app.api.v1.endpoints.dashboard import router as dashboard_router
 from fastapi_app.api.v1.endpoints.dead_letter import router as dead_letter_router
 from fastapi_app.api.v1.endpoints.finished_stock import router as finished_stock_router
-from fastapi_app.api.v1.endpoints.material_registration import router as material_reg_router
 from fastapi_app.api.v1.endpoints.monitoring import router as monitoring_router
 from fastapi_app.api.v1.endpoints.notification import router as notification_router
 from fastapi_app.api.v1.endpoints.numbering_audit import router as numbering_audit_router
@@ -166,22 +164,6 @@ api_router.include_router(
     report_router,
     prefix="/reports",
     tags=["报表统计"],
-    dependencies=[Depends(get_current_user_id_write_strict)],
-)
-
-# 皮套管理路由 - 前缀 /api/v1/cases
-api_router.include_router(
-    case_router,
-    prefix="/cases",
-    tags=["皮套管理"],
-    dependencies=[Depends(get_current_user_id_write_strict)],
-)
-
-# 来料登记路由 - 前缀 /api/v1/material-registrations
-api_router.include_router(
-    material_reg_router,
-    prefix="/material-registrations",
-    tags=["来料登记"],
     dependencies=[Depends(get_current_user_id_write_strict)],
 )
 

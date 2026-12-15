@@ -18,11 +18,9 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from zipfile import BadZipFile
 
-from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fastapi_app.core.business_time import _BUSINESS_TZ
 from fastapi_app.core.exceptions import BusinessError, NotFoundError
 from fastapi_app.schemas.batch import (
     BatchImportResult,
@@ -44,8 +42,6 @@ from fastapi_app.services.batch_import_core import (
 )
 from fastapi_app.services.inventory_service import calculate_available_shipment_quantity
 from fastapi_app.services.numbering import (
-    generate_case_stockin_number,
-    generate_case_stockout_number,
     generate_order_number,
     generate_stockin_number,
     generate_stockout_number,
@@ -63,7 +59,6 @@ from fastapi_app.shared.stock_concurrency import (
     get_product_for_update,
 )
 from fastapi_app.shared_models import (
-    CaseMovement,
     InventoryLog,
     Product,
     StockIn,
@@ -91,19 +86,6 @@ def _require_not_none[T](value: T | None, source: str) -> T:
     if value is None:
         raise ValueError(f'{source}未返回数据')
     return value
-
-
-def _blank_time_fallback() -> datetime:
-    """Excel 时间列缺失时的稳定回退：业务日 00:00（aware）。
-
-    旧回退 ``datetime.now(UTC)`` 带微秒，而 :func:`_case_movement_exists` 用等值
-    比较 movement_date ⇒ 幂等键永远不命中，同一份文件重复上传会把皮套库存
-    再加减一遍。落到业务日零点后，同日同量同客的重复行才能被拦下。
-
-    取业务时区（Asia/Shanghai）零点：movement_date 是 timestamptz 列，写入的是
-    绝对时刻；业务日零点 = 北京墙钟 00:00，与 Excel 里「只有日期」的语义一致。
-    """
-    return datetime.now(_BUSINESS_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
 # ==================== 单 Sheet 导入共享骨架 ====================
@@ -487,147 +469,6 @@ async def import_orders_service(
     except (OSError, ValueError, BadZipFile) as exc:
         await db.rollback()  # manual-tx: try/except 内显式事务控制
         logger.error(f'订单批量导入失败: {exc}', exc_info=True)
-        return BatchImportResult(success=False, message='导入失败，请稍后重试')
-
-
-async def _case_movement_exists(
-    db: AsyncSession, *, case_id: int, direction: str, movement_date: datetime,
-    quantity: int, customer: str,
-) -> bool:
-    """P1-12：皮套导入的行级业务幂等（不依赖文件字节哈希）。
-
-    键 = (皮套, 方向, 日期, 数量, 客户)；Excel 重存后字节变化仍能命中原行，
-    阻止重叠行重复入/出仓。并发导入的竞态窗口由后续 DB 部分唯一索引跟进。
-    """
-    result = await db.execute(
-        select(CaseMovement.id).where(
-            CaseMovement.case_id == case_id,
-            CaseMovement.direction == direction,
-            CaseMovement.movement_date == movement_date,
-            CaseMovement.quantity == quantity,
-            CaseMovement.customer == customer,
-        ).limit(1)
-    )
-    return result.scalar_one_or_none() is not None
-
-
-async def import_case_stockouts_service(db: AsyncSession, file: ExcelUpload) -> BatchImportResult:
-    """批量导入皮套出库（骨架见 :func:`_run_sheet_rows`）。"""
-    from fastapi_app.services.batch_service import find_case_locked
-
-    if (file_err := _validate_xlsx_file(file)):
-        return file_err
-    try:
-        data_list, err = await _read_excel_sheets(file, ['皮套出库', '皮套出货'], '没有找到可用的Sheet')
-        if err:
-            return BatchImportResult(success=False, message=err)
-        data_list = _require_not_none(data_list, 'Excel 解析')
-
-        async def _write_case_stockout_row(db: AsyncSession, row_data: dict) -> tuple[bool, str | None]:
-            product_identifier = row_data.get('产品名称') or row_data.get('产品') or row_data.get('皮套名称') or row_data.get('皮套')
-            quantity = row_data.get('出库数量') or row_data.get('数量')
-            customer = row_data.get('客户名称') or row_data.get('客户')
-            stockout_date_val = row_data.get('时间') or row_data.get('出库时间')
-            note = row_data.get('备注')
-            if not product_identifier or not quantity:
-                return False, None
-            product_identifier = str(product_identifier).strip()
-            customer = str(customer).strip() if customer else ''
-            # 数量解析走唯一实现（H-1，2026-11-21 审计）：小数一律拒绝，不得静默截断。
-            qty = _parse_positive_quantity(
-                quantity, 0, label='皮套出库', product_name=product_identifier, customer=customer)
-            if qty is None:
-                return False, '出库数量必须大于0（须为整数，小数一律拒绝）'
-            case, case_err = await find_case_locked(db, product_identifier)
-            if case_err:
-                return False, case_err
-            case = _require_not_none(case, '皮套查询')
-            # 统一负库存校验入口（env ALLOW_NEGATIVE_STOCK，缺省拒绝）
-            if reason := check_stock_available(
-                case.current_stock, -qty,
-                message=f'库存不足，当前库存: {case.current_stock}',
-            ):
-                return False, reason
-            movement_date = parse_date_value(stockout_date_val) or _blank_time_fallback()
-            if await _case_movement_exists(
-                db, case_id=case.id, direction='out', movement_date=movement_date,
-                quantity=qty, customer=customer,
-            ):
-                return False, '重复行：同一皮套/日期/数量/客户的出库记录已存在，已跳过'
-            movement_no = await generate_case_stockout_number(db)
-            db.add(CaseMovement(
-                case_id=case.id, direction='out', movement_no=movement_no,
-                quantity=qty, customer=customer, movement_date=movement_date,
-                note=str(note).strip() if note else '',
-            ))
-            case.current_stock -= qty
-            case.version += 1
-            return True, None
-
-        return await _run_sheet_rows(
-            db, data_list, _write_case_stockout_row,
-            '成功导入皮套出库', '没有成功导入任何皮套出库', log_label='皮套出库导入',
-        )
-    except (OSError, ValueError, BadZipFile) as exc:
-        await db.rollback()  # manual-tx: try/except 内显式事务控制
-        logger.error(f'皮套出库批量导入失败: {exc}', exc_info=True)
-        return BatchImportResult(success=False, message='导入失败，请稍后重试')
-
-
-async def import_case_stockins_service(db: AsyncSession, file: ExcelUpload) -> BatchImportResult:
-    """批量导入皮套入库（骨架见 :func:`_run_sheet_rows`）。"""
-    from fastapi_app.services.batch_service import find_case_locked
-
-    if (file_err := _validate_xlsx_file(file)):
-        return file_err
-    try:
-        data_list, err = await _read_excel_sheets(file, ['皮套入库', '皮套进库'], '没有找到可用的Sheet')
-        if err:
-            return BatchImportResult(success=False, message=err)
-        data_list = _require_not_none(data_list, 'Excel 解析')
-
-        async def _write_case_stockin_row(db: AsyncSession, row_data: dict) -> tuple[bool, str | None]:
-            product_identifier = row_data.get('产品名称') or row_data.get('产品') or row_data.get('皮套名称') or row_data.get('皮套')
-            quantity = row_data.get('入库数量') or row_data.get('数量')
-            customer = row_data.get('客户名称') or row_data.get('客户')
-            stockin_date_val = row_data.get('时间') or row_data.get('入库时间')
-            note = row_data.get('备注')
-            if not product_identifier or not quantity:
-                return False, None
-            product_identifier = str(product_identifier).strip()
-            customer = str(customer).strip() if customer else ''
-            # 数量解析走唯一实现（H-1，2026-11-21 审计）：小数一律拒绝，不得静默截断。
-            qty = _parse_positive_quantity(
-                quantity, 0, label='皮套入库', product_name=product_identifier, customer=customer)
-            if qty is None:
-                return False, '入库数量必须大于0（须为整数，小数一律拒绝）'
-            case, case_err = await find_case_locked(db, product_identifier)
-            if case_err:
-                return False, case_err
-            case = _require_not_none(case, '皮套查询')
-            stockin_date = parse_date_value(stockin_date_val) or _blank_time_fallback()  # aware：movement_date 列为 timestamptz
-            if await _case_movement_exists(
-                db, case_id=case.id, direction='in', movement_date=stockin_date,
-                quantity=qty, customer=customer,
-            ):
-                return False, '重复行：同一皮套/日期/数量/客户的入库记录已存在，已跳过'
-            movement_no = await generate_case_stockin_number(db)
-            db.add(CaseMovement(
-                case_id=case.id, direction='in', movement_no=movement_no,
-                quantity=qty, customer=customer, movement_date=stockin_date,
-                note=str(note).strip() if note else '',
-            ))
-            case.current_stock += qty
-            case.version += 1
-            return True, None
-
-        return await _run_sheet_rows(
-            db, data_list, _write_case_stockin_row,
-            '成功导入皮套入库', '没有成功导入任何皮套入库', log_label='皮套入库导入',
-        )
-    except (OSError, ValueError, BadZipFile) as exc:
-        await db.rollback()  # manual-tx: try/except 内显式事务控制
-        logger.error(f'皮套入库批量导入失败: {exc}', exc_info=True)
         return BatchImportResult(success=False, message='导入失败，请稍后重试')
 
 

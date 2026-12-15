@@ -89,24 +89,6 @@ async def test_batch_history_window_decoupled_from_session_tz(async_db_session, 
     assert any(o["order_no"] == "TZ-BATCH-1" for o in result["items"]), result["items"]
 
 
-def test_apply_date_filter_bounds_are_aware():
-    """M-41（case/_common）：_apply_date_filter 的绑定参数必须是业务时区 aware 边界。"""
-    from sqlalchemy.dialects import postgresql
-
-    from fastapi_app.services.case._common import _apply_date_filter
-
-    stmt = _apply_date_filter(
-        select(CaseMovement.id), CaseMovement.movement_date,
-        "2026-11-01", "2026-11-30", "开始日期")
-    compiled = stmt.compile(dialect=postgresql.dialect())
-    values = list(compiled.params.values())
-    assert len(values) == 2, values
-    start, end = values
-    tz = ZoneInfo("Asia/Shanghai")
-    assert start == datetime(2026, 11, 1, 0, 0, tzinfo=tz), values
-    assert end == datetime(2026, 12, 1, 0, 0, tzinfo=tz), values
-
-
 # ============================================================
 # V-02（2026-11-23 审计）：导出侧日期窗时区解耦
 # ============================================================

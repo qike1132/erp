@@ -551,16 +551,6 @@ export interface MonthlySummary {
   monthly_total_value: number
 }
 
-export interface MaterialRegistration {
-  id: number
-  purchase_order_id?: number
-  purchase_order_no?: string
-  supplier_id?: number
-  supplier_name?: string
-  status?: string
-  created_at?: string
-}
-
 export interface StagingOrder {
   id: number
   product_name: string
@@ -707,55 +697,6 @@ export interface BatchAssignPayload {
 
 export interface BatchCompletePayload {
   batch_no: string
-}
-
-export interface Registration {
-  id: number
-  purchase_order_id?: number
-  purchase_order_no?: string
-  supplier_id?: number
-  supplier_name?: string
-  status?: string
-  created_at?: string
-  items?: RegistrationItem[]
-  update_time?: string
-  customer_name?: string
-  product_name?: string
-  product_quantity?: number
-  progress?: number
-  total_ordered?: number
-  total_received?: number
-  remark?: string
-}
-
-export interface RegistrationItem {
-  id: number
-  material_name: string
-  specification?: string
-  material_category?: string
-  ordered_quantity: number
-  received_quantity: number
-  unit?: string
-  remark?: string
-  progress?: number
-}
-
-export interface OrderPreview {
-  id: number
-  purchase_order_no: string
-  supplier_name: string
-  customer_name: string
-  product_name: string
-  product_quantity: number
-  items: RegistrationItem[]
-  status: string
-  progress: number
-  total_ordered: number
-  total_received: number
-  update_time?: string
-  source_orders?: { id: number; order_no: string; customer_name?: string; product_name?: string; quantity?: number }[]
-  item_count?: number
-  order_date?: string
 }
 
 // ===== 备份系统 =====

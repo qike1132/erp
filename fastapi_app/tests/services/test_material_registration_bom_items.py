@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
 from fastapi_app.services import purchase_order_crud as poc
-from fastapi_app.services.material_registration_service import get_supplier_detail
 from fastapi_app.services.purchase_order_crud import (
     batch_complete_purchase_orders,
     complete_purchase_order,
@@ -229,15 +228,3 @@ async def test_batch_complete_rolls_back_failed_row_writes(db, monkeypatch):
     refreshed = await db.get(PurchaseOrder, first.id)
     assert refreshed.status == PurchaseOrderStatus.PENDING
     assert (refreshed.items_version or 0) == 0
-
-
-async def test_supplier_detail_groups_by_item_supplier(db):
-    order = await _seed(db, order_no='PO-TEST-0002')
-    await complete_purchase_order(db, order.id)
-
-    detail = await get_supplier_detail(db, order.order_no)
-    groups = {g['supplier_name']: g for g in detail['supplier_groups']}
-    assert set(groups) == {'三虎', '卓腾', '美利达', '旭日', '仓库', '坤成'}
-    assert {m['name'] for m in groups['三虎']['items']} == {'7毛精兔绒'}
-    assert {m['name'] for m in groups['美利达']['items']} == {'1.0超柔'}
-    assert len(groups['美利达']['items'][0]['sub_items']) == 2

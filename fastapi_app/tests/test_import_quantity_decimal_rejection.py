@@ -214,54 +214,6 @@ async def test_sheet_stockout_import_rejects_decimal_quantity(monkeypatch):
     assert product.current_stock == 100  # 未被按截断后的 10 扣减
 
 
-async def test_case_stockout_import_rejects_decimal_quantity(monkeypatch):
-    import fastapi_app.services.batch_service as batch_service
-
-    case_obj = types.SimpleNamespace(id=7, current_stock=100, version=0)
-
-    async def _number(db):
-        return "PKOUT-B1"
-
-    async def _find(db, identifier):
-        return case_obj, None
-
-    monkeypatch.setattr(bis, "generate_case_stockout_number", _number)
-    monkeypatch.setattr(batch_service, "find_case_locked", _find)
-    _patch_common(
-        monkeypatch,
-        [{"产品名称": "皮套A", "出库数量": 10.5, "客户名称": "客户甲"}],
-    )
-
-    result = await bis.import_case_stockouts_service(_FakeSession(), _fake_upload())
-    assert result.imported == 0
-    assert DECIMAL_MSG in (result.message or ""), result.message
-    assert case_obj.current_stock == 100  # 未被按截断后的 10 出库
-
-
-async def test_case_stockin_import_rejects_decimal_quantity(monkeypatch):
-    import fastapi_app.services.batch_service as batch_service
-
-    case_obj = types.SimpleNamespace(id=7, current_stock=100, version=0)
-
-    async def _number(db):
-        return "PKIN-B1"
-
-    async def _find(db, identifier):
-        return case_obj, None
-
-    monkeypatch.setattr(bis, "generate_case_stockin_number", _number)
-    monkeypatch.setattr(batch_service, "find_case_locked", _find)
-    _patch_common(
-        monkeypatch,
-        [{"产品名称": "皮套A", "入库数量": 10.5, "客户名称": "客户甲"}],
-    )
-
-    result = await bis.import_case_stockins_service(_FakeSession(), _fake_upload())
-    assert result.imported == 0
-    assert DECIMAL_MSG in (result.message or ""), result.message
-    assert case_obj.current_stock == 100  # 未被按截断后的 10 入库
-
-
 # --------------------------------------------------------------------------
 # 静态证明：裸 int(quantity) 只允许存在于 canonical helper 内部
 # --------------------------------------------------------------------------

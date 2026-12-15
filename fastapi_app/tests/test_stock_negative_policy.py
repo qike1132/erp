@@ -3,7 +3,7 @@
 覆盖契约要求：
 - 默认（未设 ALLOW_NEGATIVE_STOCK）超量扣减被拒绝，异常类型与文案与改动前一致；
 - ALLOW_NEGATIVE_STOCK=true 时同一路径放行；
-- stock_concurrency.py / batch_import_service.py / case/commands.py 三处调用点
+- stock_concurrency.py / batch_import_service.py 两处调用点
   全部改为统一入口，且不留内联 current_stock 判断（ast 静态证明）；
 - update_stock_with_optimistic_lock 签名与既有行为不变。
 """
@@ -14,8 +14,6 @@ from pathlib import Path
 
 import pytest
 
-from fastapi_app.services.batch_import_service import import_case_stockouts_service
-from fastapi_app.services.case import commands as case_commands
 from fastapi_app.shared.stock_concurrency import (
     allow_negative_stock,
     apply_stock_delta_locked,
@@ -23,12 +21,10 @@ from fastapi_app.shared.stock_concurrency import (
     check_stock_available,
     update_stock_with_optimistic_lock,
 )
-from fastapi_app.shared_models import CaseMovement
 
 REPO = Path(__file__).resolve().parents[2]
 STOCK_CONCURRENCY = REPO / "fastapi_app/shared/stock_concurrency.py"
 BATCH_IMPORT = REPO / "fastapi_app/services/batch_import_service.py"
-CASE_COMMANDS = REPO / "fastapi_app/services/case/commands.py"
 ENV_EXAMPLE = REPO / ".env.example"
 
 HISTORIC_DENY = "库存不足！当前库存: 5，需要: 8"
@@ -164,190 +160,9 @@ async def test_optimistic_lock_allows_when_env_true(monkeypatch):
 
 
 # --------------------------------------------------------------------------
-# 调用点：case/commands.py
-# --------------------------------------------------------------------------
-class _FakeResult:
-    """execute() 的最小返回替身：只支持 scalar_one_or_none()。"""
-
-    def __init__(self, value):
-        self._value = value
-
-    def scalar_one_or_none(self):
-        return self._value
-
-
-class _FakeSession:
-    """case/commands.py 调用点所需的最小 AsyncSession 替身。"""
-
-    def __init__(self, movement=None):
-        self.movement = movement
-        self.added = []
-        self.deleted = []
-        self.flushed = 0
-
-    async def get(self, model, pk):
-        return self.movement
-
-    async def execute(self, stmt):
-        # update_movement / delete_movement 现在用 `SELECT ... FOR UPDATE` 取流水行
-        # （先锁再读，避免并发编辑同一条流水时用陈旧快照算增量）
-        return _FakeResult(self.movement)
-
-    def add(self, obj):
-        self.added.append(obj)
-
-    async def delete(self, obj):
-        self.deleted.append(obj)
-
-    async def flush(self):
-        self.flushed += 1
-
-    async def rollback(self):
-        self.rolled_back = True
-
-    def begin_nested(self):
-        return _Nested()
-
-
-async def _patch_case(monkeypatch, case_obj, func_name):
-    async def _stub(db, key):
-        return case_obj
-
-    monkeypatch.setattr(case_commands, func_name, _stub)
-
-
-async def test_create_case_movement_denies_and_allows(monkeypatch):
-    case_obj = types.SimpleNamespace(id=7, current_stock=5, version=0)
-
-    await _patch_case(monkeypatch, case_obj, "_get_case_for_update")
-
-    async def _fake_number(db, direction):
-        return "PKOUT-T1"
-
-    monkeypatch.setattr(case_commands, "generate_case_movement_number", _fake_number)
-    monkeypatch.delenv("ALLOW_NEGATIVE_STOCK", raising=False)
-    db = _FakeSession()
-    with pytest.raises(ValueError) as ei:
-        await case_commands.create_movement(db, 7, "out", 8, "2026-10-01")
-    assert type(ei.value) is ValueError
-    assert str(ei.value) == "库存不足，当前库存: 5"
-    assert case_obj.current_stock == 5
-    assert db.added == []
-
-    monkeypatch.setenv("ALLOW_NEGATIVE_STOCK", "true")
-    db2 = _FakeSession()
-    result = await case_commands.create_movement(db2, 7, "out", 8, "2026-10-01")
-    assert result["success"] is True
-    assert case_obj.current_stock == -3
-    assert len(db2.added) == 1  # 只写一条流水（不再有单独的 inventory_log）
-
-
-async def test_delete_case_movement_denies_and_allows(monkeypatch):
-    case_obj = types.SimpleNamespace(id=7, current_stock=5, version=0)
-    movement = CaseMovement(case_id=7, direction="in", movement_no="PKIN-1", quantity=8)
-
-    await _patch_case(monkeypatch, case_obj, "_get_case_for_update")
-    monkeypatch.delenv("ALLOW_NEGATIVE_STOCK", raising=False)
-    db = _FakeSession(movement=movement)
-    with pytest.raises(ValueError) as ei:
-        await case_commands.delete_movement(db, 1)
-    assert type(ei.value) is ValueError
-    assert str(ei.value) == "删除该记录后库存不足，无法删除"
-    assert case_obj.current_stock == 5
-    assert db.deleted == []
-
-    monkeypatch.setenv("ALLOW_NEGATIVE_STOCK", "true")
-    movement2 = CaseMovement(case_id=7, direction="in", movement_no="PKIN-2", quantity=8)
-    db2 = _FakeSession(movement=movement2)
-    assert await case_commands.delete_movement(db2, 1) == {"success": True, "message": "删除成功"}
-    assert case_obj.current_stock == -3
-    assert len(db2.deleted) == 1
-
-
-async def test_update_case_movement_quantity_denies_and_allows(monkeypatch):
-    case_obj = types.SimpleNamespace(id=7, current_stock=5, version=0)
-    movement = CaseMovement(case_id=7, direction="out", movement_no="PKOUT-1", quantity=5)
-
-    await _patch_case(monkeypatch, case_obj, "_get_case_for_update")
-    monkeypatch.delenv("ALLOW_NEGATIVE_STOCK", raising=False)
-    db = _FakeSession(movement=movement)
-    with pytest.raises(ValueError) as ei:
-        await case_commands.update_movement(db, 1, {"quantity": 13})
-    assert type(ei.value) is ValueError
-    # 文案报「变更前」的库存与缺口（2026-11-16 审计 A-40：原来报的是调整后的值，
-    # 而该分支只在调整后为负时触发，于是永远印出负数）
-    assert str(ei.value) == "调整后库存不足，当前库存: 5，需要: 8"
-    assert case_obj.current_stock == 5
-    assert db.added == []
-
-    monkeypatch.setenv("ALLOW_NEGATIVE_STOCK", "true")
-    movement2 = CaseMovement(case_id=7, direction="out", movement_no="PKOUT-2", quantity=5)
-    db2 = _FakeSession(movement=movement2)
-    await case_commands.update_movement(db2, 1, {"quantity": 13})
-    assert case_obj.current_stock == -3
-    assert movement2.quantity == 13
-
-
-# --------------------------------------------------------------------------
-# 调用点：batch_import_service.py（错误行进 message，不进异常）
-# --------------------------------------------------------------------------
-def _patch_batch(monkeypatch, case_obj):
-    import fastapi_app.services.batch_import_service as svc
-    import fastapi_app.services.batch_service as batch_service
-
-    monkeypatch.setattr(svc, "_validate_xlsx_file", lambda file: None)
-
-    async def _read(file, sheets, msg):
-        return ([{"产品名称": "皮套A", "出库数量": 8, "客户名称": "客户甲"}], None)
-
-    monkeypatch.setattr(svc, "_read_excel_sheets", _read)
-    monkeypatch.setattr(svc, "parse_date_value", lambda value: None)
-
-    async def _number(db):
-        return "PKOUT-B1"
-
-    monkeypatch.setattr(svc, "generate_case_stockout_number", _number)
-
-    async def _find(db, identifier):
-        return case_obj, None
-
-    monkeypatch.setattr(batch_service, "find_case_locked", _find)
-    return svc
-
-
-def _fake_upload():
-    return types.SimpleNamespace(filename="case_stockouts.xlsx")
-
-
-async def test_import_case_stockouts_denies_and_allows(monkeypatch):
-    case_obj = types.SimpleNamespace(id=7, current_stock=5, version=0)
-    _patch_batch(monkeypatch, case_obj)
-
-    monkeypatch.delenv("ALLOW_NEGATIVE_STOCK", raising=False)
-    db = _FakeSession()
-    blocked = await import_case_stockouts_service(db, _fake_upload())
-    assert blocked.success is False
-    assert blocked.imported == 0
-    # 失败分支（imported == 0）时 _build_batch_result 不回填 skipped（默认 0），
-    # 错误文案逐字保留改动前内联判断的写法（"错误: 库存不足，当前库存: 5"）。
-    assert blocked.message == "没有成功导入任何皮套出库。错误: 库存不足，当前库存: 5"
-    assert case_obj.current_stock == 5
-    assert db.added == []
-
-    monkeypatch.setenv("ALLOW_NEGATIVE_STOCK", "true")
-    db2 = _FakeSession()
-    allowed = await import_case_stockouts_service(db2, _fake_upload())
-    assert allowed.success is True
-    assert allowed.imported == 1
-    assert allowed.skipped == 0
-    assert case_obj.current_stock == -3
-    assert len(db2.added) == 1  # 只写一条流水
-
-
-# --------------------------------------------------------------------------
 # 静态证明：无残留内联判断 + 统一入口确实被调用
 # --------------------------------------------------------------------------
-TARGETS = (STOCK_CONCURRENCY, BATCH_IMPORT, CASE_COMMANDS)
+TARGETS = (STOCK_CONCURRENCY, BATCH_IMPORT)
 
 # 调用点扫描范围：TARGETS 里除统一入口实现自身之外的文件。
 # stock_concurrency.py 是唯一允许比较 .current_stock 的实现文件（P1-6 的 SQL 原子守卫 +
@@ -467,10 +282,7 @@ def test_call_sites_use_unified_entry():
     assert "assert_stock_available(product.current_stock, delta)" in sc
 
     bi = BATCH_IMPORT.read_text(encoding="utf-8")
-    assert bi.count("check_stock_available(") == 2  # 两处调用点（import 行无括号）
-
-    cc = CASE_COMMANDS.read_text(encoding="utf-8")
-    assert cc.count("assert_stock_available(") == 3  # 三处调用点
+    assert bi.count("check_stock_available(") == 1  # 一处调用点（import 行无括号）
 
 
 def test_targets_import_unified_entry():

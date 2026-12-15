@@ -50,9 +50,6 @@ ENDPOINTS: list[tuple[str, str, tuple[str, ...]]] = [
     ('POST', '/api/v1/ocr-import/order/preview', ('order_manage',)),
     # 统一导入模板 → 客户订单 / 出库管理 / 出货计划三处都在用
     ('GET', '/api/v1/batch/download-template', ('order_manage', 'stockout_manage', 'production_plan_view')),
-    # 皮套导入 → 皮套管理页。这两条**本来就**用 case_manage（无需改动），留在表里只作锁定。
-    ('POST', '/api/v1/batch/import-case-stockins', ('case_manage',)),
-    ('POST', '/api/v1/batch/import-case-stockouts', ('case_manage',)),
     # 备货写路径 → 订单录入人员也负责备货
     ('GET', '/api/v1/stock/in/list', ('order_manage',)),
     ('POST', '/api/v1/stock/in/create', ('order_manage',)),
@@ -87,7 +84,6 @@ _ORIGINAL_CODES = {
     '/api/v1/staging-orders': ('batch_import', 'batch_manage'),
     '/api/v1/staging-stockins': ('stockin_manage',),
     '/api/v1/stock/in/list': ('stockin_manage',),
-    '/api/v1/batch/import-case-stockins': ('batch_import',),
 }
 
 _UNRELATED = 'supplier_manage'

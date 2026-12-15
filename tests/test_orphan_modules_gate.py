@@ -64,7 +64,7 @@ def test_every_whitelisted_module_has_an_in_edge(repo_graph: com._Graph) -> None
     assert not dangling, f"白名单有悬挂条目（指向不存在的模块）：{dangling}"
     assert not no_edge, f"白名单里仍有零入边模块：{no_edge}"
     assert not failures, failures
-    assert len(whitelist) >= 360, f"白名单条目数异常偏少：{len(whitelist)}"
+    assert len(whitelist) >= 357, f"白名单条目数异常偏少：{len(whitelist)}"
 
 
 def test_parent_packages_backfilled_only_when_known() -> None:

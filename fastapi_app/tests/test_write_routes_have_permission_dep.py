@@ -57,9 +57,10 @@ REQUIRED_AUTH_MECHANISM: dict[tuple[str, str], str] = {
 }
 
 #: 带权限码的写路由数量下限（2026-11-19 删除 4 个死端点后实测 188，全量写路由 199；
-#: 2026-11-28 审批系统整体下线、摘掉审批写路由后实测 186）。
+#: 2026-11-28 审批系统整体下线、摘掉审批写路由后实测 186；
+#: 2026-12-15 删除 /material、/material-calculator、/case 三路由（16 条带权限码写路由）后实测 170）。
 #: 只允许上升：低于它说明「反射不到依赖」或「大量路由被摘掉了权限码」，两种都必须当场看见。
-MIN_WRITE_ROUTES_WITH_CODES = 186
+MIN_WRITE_ROUTES_WITH_CODES = 170
 
 
 def test_every_write_route_has_an_authorization_mechanism():

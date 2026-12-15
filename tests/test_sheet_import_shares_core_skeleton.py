@@ -46,9 +46,8 @@ class TestStructure:
         )
 
     def test_endpoints_keep_own_row_writers(self):
-        """5 个单 Sheet 端点仍只负责写行，循环归骨架：出现第二份循环即回归。"""
-        for name in ('import_orders_service', 'import_stockins_service', 'import_stockouts_service',
-                     'import_case_stockins_service', 'import_case_stockouts_service'):
+        """单 Sheet 端点仍只负责写行，循环归骨架：出现第二份循环即回归。"""
+        for name in ('import_orders_service', 'import_stockins_service', 'import_stockouts_service'):
             assert '_run_sheet_rows' in inspect.getsource(getattr(bis, name)), f'{name} 不再走共享骨架'
 
 

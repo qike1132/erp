@@ -72,27 +72,3 @@ class TestBatchEndpoints:
         data = response.json()
         assert data['success'] is False
         assert 'Excel' in data['message']
-
-    @pytest.mark.asyncio
-    async def test_import_case_stockouts_invalid_file_format(self, client, mock_db):
-        """测试批量导入皮套出库 - 非 xlsx 文件格式"""
-        files = {
-            'file': ('cases.csv', BytesIO(b'name,qty'), 'text/csv')
-        }
-        response = await client.post("/api/v1/batch/import-case-stockouts", files=files)
-        assert response.status_code == 200
-        data = response.json()
-        assert data['success'] is False
-        assert 'Excel' in data['message']
-
-    @pytest.mark.asyncio
-    async def test_import_case_stockins_invalid_file_format(self, client, mock_db):
-        """测试批量导入皮套入库 - 非 xlsx 文件格式"""
-        files = {
-            'file': ('cases.txt', BytesIO(b'name,qty'), 'text/plain')
-        }
-        response = await client.post("/api/v1/batch/import-case-stockins", files=files)
-        assert response.status_code == 200
-        data = response.json()
-        assert data['success'] is False
-        assert 'Excel' in data['message']

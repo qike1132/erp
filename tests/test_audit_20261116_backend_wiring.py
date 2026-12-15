@@ -61,25 +61,6 @@ async def test_revoke_isolates_failed_purchase_orders(monkeypatch):
     assert result['failed_po_ids'] == [2]
 
 
-# ---------------------------------------------------------------- A-39 / A-40
-def test_case_inventory_stats_only_counts_roots():
-    """「皮套种类」必须只算主件，与列表/分页同口径（审计 A-39）。"""
-    src = _src('fastapi_app/services/case/queries.py')
-    match = re.search(r'async def _compute_inventory_stats.*?(?=\nasync def |\n\ndef )', src, re.S)
-    assert match, '未找到 _compute_inventory_stats'
-    body = match.group(0)
-    assert 'Case.parent_id.is_(None)' in body, '统计未限定主件：皮套种类会把配件算进去'
-
-
-def test_case_stock_shortage_message_reports_pre_change_stock():
-    """库存不足文案里的「当前库存」必须是变更前的值（审计 A-40）。"""
-    src = _src('fastapi_app/services/case/commands.py')
-    assert '当前库存: {case_obj.current_stock + delta}' not in src, (
-        '文案仍在报「调整后」的值：该分支只在调整后为负时触发，印出来必是负数'
-    )
-    assert '当前库存: {case_obj.current_stock}，需要: {abs(delta)}' in src
-
-
 # ---------------------------------------------------------------- A-53
 async def test_save_query_flushes_before_serializing(monkeypatch):
     """save_query 必须先 flush 再 to_dict，否则响应里 id/create_time 恒为 null（A-53）。
@@ -133,15 +114,6 @@ def test_readiness_hides_restore_detail_from_anonymous_callers():
         '未按「本机直连」收口：匿名经 nginx 的请求也会拿到完整恢复明细'
     )
     assert re.search(r'"restore": restore_payload', body), '响应仍在用未脱敏的 restore'
-
-
-# ---------------------------------------------------------------- A-11
-def test_case_export_runs_openpyxl_in_thread():
-    """皮套导出必须在 to_thread 里构表，不能堵住事件循环（审计 A-11）。"""
-    src = _src('fastapi_app/api/v1/endpoints/case_endpoint.py')
-    assert 'await asyncio.to_thread(inventory_to_xlsx' in src
-    assert 'await asyncio.to_thread(movements_to_xlsx' in src
-    assert '\n        content = inventory_to_xlsx(rows)' not in src
 
 
 # ---------------------------------------------------------------- A-38

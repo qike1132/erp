@@ -7,7 +7,7 @@
   数量」均分（常规 4 + 隐藏 1 → 10000/4；常规 8 + 隐藏 1 → 10000/8），隐藏款
   额外 ``ceil(N/P)``；**配比留空 = 不额外配隐藏款**，退化为按角色数量均分。
 
-覆盖：纯函数、采购生成、物料计算器、SKU 主数据 schema/服务/端点。
+覆盖：纯函数、采购生成、SKU 主数据 schema/服务/端点。
 """
 from decimal import Decimal
 from types import SimpleNamespace
@@ -23,10 +23,6 @@ from fastapi_app.services.purchase_order_generate import (
     _bom_rows_by_scope,
     _BomContext,
     _build_material_items,
-)
-from fastapi_app.services.purchase_product_service import (
-    aggregate_materials,
-    aggregate_materials_by_scope,
 )
 from fastapi_app.shared_models.product import Product
 from fastapi_app.utils.scope_quantities import (
@@ -411,62 +407,6 @@ class TestPurchaseGenerationIntegration:
             _build_material_items([_record(10000)], bad_ctx, {1: '陈列样盲盒'})
 
 
-class TestMaterialCalculatorParity:
-    """计算器（扁平 + 分块）与采购生成共用同一分配：三方恒等。"""
-
-    def test_flat_and_scope_results_use_same_allocation(self):
-        product = _FakeProduct(hidden_carton_ratio=72)
-        orders = [
-            {'product_id': 1, 'quantity': 6000},
-            {'product_id': 1, 'quantity': 4000},
-        ]
-
-        def name_of(_pid, rid):
-            return _name_of(rid)
-
-        flat = aggregate_materials(orders, {1: product})
-        groups = aggregate_materials_by_scope(orders, {1: product}, name_of=name_of)
-
-        assert flat['filling'][0]['total_quantity'] == 10139
-        by_role = {group['role_id']: group for group in groups}
-        assert by_role[HIDDEN_ID]['quantity'] == 139
-        assert [by_role[rid]['quantity'] for rid in REGULAR_IDS] == [
-            1667, 1667, 1667, 1667, 1666, 1666,
-        ]
-        assert sum(
-            row['total_quantity']
-            for group in groups
-            for row in group['filling']
-        ) == flat['filling'][0]['total_quantity']
-
-    def test_non_blind_box_keeps_legacy_calculator_behavior(self):
-        product = _FakeProduct(hidden_carton_ratio=72, is_blind_box=False, has_hidden_role=False)
-        orders = [{'product_id': 1, 'quantity': 10000}]
-
-        def name_of(_pid, rid):
-            return _name_of(rid)
-
-        flat = aggregate_materials(orders, {1: product})
-        groups = aggregate_materials_by_scope(orders, {1: product}, name_of=name_of)
-
-        assert flat['filling'][0]['total_quantity'] == 70000  # 7 个作用域 × 10000
-        assert all(group['quantity'] == 10000 for group in groups)
-
-    def test_blind_box_without_hidden_divides_by_role_count(self):
-        product = _FakeProduct(hidden_carton_ratio=None, is_blind_box=True, has_hidden_role=False)
-        orders = [{'product_id': 1, 'quantity': 10000}]
-
-        def name_of(_pid, rid):
-            return _name_of(rid)
-
-        flat = aggregate_materials(orders, {1: product})
-        groups = aggregate_materials_by_scope(orders, {1: product}, name_of=name_of)
-
-        # 7 个角色均分 10000（余数 5 → 前 5 个各 1429，其余 1428）
-        assert flat['filling'][0]['total_quantity'] == 10000
-        assert sum(group['quantity'] for group in groups) == 10000
-
-
 class TestProductBlindBoxMasterData:
     @pytest.mark.parametrize('schema', [ProductCreate, ProductUpdate])
     @pytest.mark.parametrize('ratio', [0, -1, 1.5, True, False])
@@ -742,27 +682,3 @@ class TestEndpointWiring:
         assert svc.await_args.kwargs['hidden_carton_ratio_provided'] is True
         assert svc.await_args.kwargs['is_blind_box'] is True
         assert svc.await_args.kwargs['has_hidden_role'] is True
-
-
-class TestMaterialCalculatorErrorMapping:
-    """物料计算器的业务错误必须是可读 400，而不是伪装成服务故障的 500。"""
-
-    @pytest.mark.asyncio
-    async def test_configuration_error_maps_to_400(self, monkeypatch):
-        from fastapi import HTTPException
-
-        from fastapi_app.api.v1.endpoints.purchase_center import product_routes
-
-        svc = SimpleNamespace(
-            calculate_material=AsyncMock(
-                side_effect=ValueError('配置了盲盒隐藏款装箱配比=72 的 SKU 需要恰好 1 个隐藏款'),
-            ),
-        )
-        monkeypatch.setattr(product_routes, 'svc', svc)
-
-        with pytest.raises(HTTPException) as exc:
-            await product_routes.api_calculate_material(
-                data=SimpleNamespace(orders=[]), db=AsyncMock(), _current_user=None,
-            )
-        assert exc.value.status_code == 400
-        assert '恰好 1 个隐藏款' in str(exc.value.detail)

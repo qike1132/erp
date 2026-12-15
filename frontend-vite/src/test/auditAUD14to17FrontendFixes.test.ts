@@ -17,27 +17,6 @@ describe('AUD-14 数量格式化', () => {
     expect(formatQuantity('1.234')).toBe('1.23')
     expect(formatQuantity(null)).toBe('0')
   })
-
-  it('来料详情不再对数量 toFixed(0)', () => {
-    const src = readFileSync(
-      resolve(__dirname, '../views/material/components/SupplierDialog.vue'),
-      'utf-8',
-    )
-    expect(src).not.toMatch(/\.toFixed\(0\)/)
-    expect(src).toMatch(/formatQuantity\(m\.ordered\)/)
-  })
-})
-
-describe('AUD-15 超量提示不再被成功 toast 覆盖', () => {
-  it('超量分支只发一条合并消息', () => {
-    const src = readFileSync(
-      resolve(__dirname, '../views/material/MaterialView.vue'),
-      'utf-8',
-    )
-    expect(src).toMatch(/超出采购总量的/)
-    // 旧写法：先 warning 再无条件 success（后者覆盖前者）
-    expect(src).not.toMatch(/收货数量超过采购总量/)
-  })
 })
 
 describe('AUD-16 虚拟列表 item-key 使用复合键', () => {

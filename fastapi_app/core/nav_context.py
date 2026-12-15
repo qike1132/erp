@@ -66,7 +66,14 @@ def nav_permission_codes(code: str) -> list[str]:
     return codes
 
 # 已下线的导航项：不再显示独立导航入口，但权限保留（用户仍可访问页面与接口）
-HIDDEN_NAV_CODES = {'order_batch_manage'}
+# case_manage / material_calculator / material_registration：对应页面（/case、/material-calculator、
+# /material）已下线删除；生产库 permission 行保留，仅隐藏入口（与 order_batch_manage 同策略）。
+HIDDEN_NAV_CODES = {
+    'order_batch_manage',
+    'case_manage',
+    'material_calculator',
+    'material_registration',
+}
 
 # 只有超管用得上的导航项：对其他用户隐藏入口，但不影响超管自己的菜单。
 # 为什么需要它（2026-11-16 上线前审计 A-29）：user_manage 的接口全部是
@@ -86,14 +93,10 @@ PERMISSION_URL_MAP = {
     'stock.stockins': '/stock',
     'stock.stockouts': '/stock-out',
     'stock.inventory': '/stock',
-    'case.case_management_page': '/case',
     'report.reports': '/report',
     'user.users': '/user',
     'customer.customers': '/customer',
     'purchase_center.index': '/purchase',
-    'material.calculator': '/material-calculator',
-    'material_registration.material_registration_page': '/material',
-    'material_registration.index': '/material',
     'supplier.suppliers': '/supplier',
     'sku_batch.sku_batch_page': '/batch',
     'production_plan.plan_list': '/production',

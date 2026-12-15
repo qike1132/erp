@@ -44,8 +44,6 @@ RESOURCE_MAP = {
     '/api/v1/permissions': 'permission',
     '/api/v1/backup': 'backup',
     '/api/v1/batch': 'order_batch',
-    '/api/v1/cases': 'case',
-    '/api/v1/material': 'material_registration',
     '/api/v1/purchase-orders': 'purchase_order',
     '/api/v1/purchase-plan': 'purchase_plan',
     '/api/v1/production-plan': 'production_plan',

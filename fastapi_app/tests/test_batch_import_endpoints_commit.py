@@ -2,7 +2,7 @@
 
 ## 拦哪种出错
 
-`batch.py` 的 7 个导入端点此前把提交责任交给 `get_async_db` 依赖收尾。FastAPI 的
+`batch.py` 的 5 个导入端点此前把提交责任交给 `get_async_db` 依赖收尾。FastAPI 的
 依赖收尾在**响应发出之后**才执行，于是 commit 失败时客户端已经拿到 200、数据却没落库
 —— 生产 logs 实测 15 条「事务提交失败：响应已发送但数据未落库」（其中 10 条
 `db_name=erp_system`，5 条带 `path=/api/v1/orders`）。
@@ -16,7 +16,7 @@
    HTTP 500（而不是安静返回「导入成功」）；
 2. `test_happy_path_commits_inside_handler`：正常路径在 handler 内提交，依赖收尾时
    已无待提交变更（= 收尾阶段不可能再失败）；
-3. `test_endpoint_commits_in_handler`：源码守卫，7 个端点逐个断言包了
+3. `test_endpoint_commits_in_handler`：源码守卫，5 个端点逐个断言包了
    `async with db_transaction(db):` —— 漏一个就等于留一条静默丢数路径。
 
 修复前：1 红（不抛，直接返回结果对象）、3 红（没有 `db_transaction`）。
@@ -30,11 +30,9 @@ from sqlalchemy.exc import OperationalError
 
 from fastapi_app.api.v1.endpoints import batch as batch_mod
 
-#: 7 个走 ``run_guarded_import`` 的导入端点（预览端点只读，不在此列）
+#: 5 个走 ``run_guarded_import`` 的导入端点（预览端点只读，不在此列）
 _ENDPOINTS = [
     'batch_import_orders',
-    'batch_import_case_stockouts',
-    'batch_import_case_stockins',
     'batch_import_stockins',
     'batch_import_stockouts',
     'batch_import_products',

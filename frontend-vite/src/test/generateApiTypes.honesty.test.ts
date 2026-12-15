@@ -5,7 +5,6 @@ import apiDts from '@/types/api.d.ts?raw'
 import typesIndexSource from '@/types/index.ts?raw'
 import sidebarNavSource from '@/layouts/composables/useSidebarNav.ts?raw'
 import summaryModalSource from '@/views/purchase/composables/useSummaryModal.ts?raw'
-import purchaseApiSource from '@/api/purchase.ts?raw'
 import customerOrderTypesSource from '@/views/customer-order/composables/types.ts?raw'
 
 describe('生成物诚实性', () => {
@@ -42,7 +41,6 @@ describe('前端视图模型未被删（生成物不覆盖它们）', () => {
     'src/layouts/composables/useSidebarNav.ts': { source: sidebarNavSource, names: ['NavItem', 'NavSection'] },
     'src/types/index.ts': { source: typesIndexSource, names: ['NavSection', 'NavItem', 'MonthlySummary'] },
     'src/views/purchase/composables/useSummaryModal.ts': { source: summaryModalSource, names: ['FabricItem'] },
-    'src/api/purchase.ts': { source: purchaseApiSource, names: ['ProductListResponse'] },
     'src/views/customer-order/composables/types.ts': { source: customerOrderTypesSource, names: ['AvailableStockinItem'] },
   }
 

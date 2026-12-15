@@ -1,20 +1,9 @@
 import { get, post, put, del, postDownload } from './request'
-import type { MaterialCalcRow as GenMaterialCalcRow, SearchSuggestionResponse as GenSearchSuggestionResponse } from '@/types/api'
 import type {
   Product, PurchaseOrder, UnprocessedOrder, QueryParams,
-  WithItems, WithRequired, OneClickGenerateRequest, OneClickGenerateResponse,
+  OneClickGenerateRequest, OneClickGenerateResponse,
   PurchaseBatchCompleteResult,
 } from '@/types'
-
-// === 物料计算器相关类型（与后端 schemas/purchase_center.py 对齐）===
-export interface MaterialCalcProduct {
-  id: number
-  name: string
-  barcode?: string | null
-  has_bom: boolean
-}
-
-export type MaterialCalcRow = WithRequired<GenMaterialCalcRow, 'supplier_name' | 'material_name' | 'total_quantity' | 'unit'> // name 与 material_name 同值，保留以兼容两种口径
 
 /**
  * 供应商导出数量行（对应后端 `SupplierExportQuantityItem`）。
@@ -31,54 +20,6 @@ export interface SupplierExportQuantity {
   /** 来源订单逐单展示数量（与行合计对齐）；缺省时后端回退原始逐单量 */
   order_breakdown?: { order_no: string; quantity: number }[]
 }
-
-/**
- * 按「产品 × 作用域(角色)」分块的物料计算结果（对应后端
- * `schemas/purchase_center.py:MaterialCalcScopeGroup`）。
- *
- * `role_id === null` 表示产品级**默认 BOM**，后端保证**恒为首块**；块顺序由后端定死，
- * 前端不得重排（架构 §7#2）。`quantity` 为该产品订单总数量，各作用域共用、**不分摊**。
- * 每个分类的行内 `total_quantity` **已是结果**，前端不要再乘/除。
- */
-export interface MaterialCalcScopeGroup {
-  product_id: number
-  product_name: string
-  role_id: number | null
-  role_name: string
-  quantity: number
-  filling: MaterialCalcRow[]
-  fabric: MaterialCalcRow[]
-  accessory: MaterialCalcRow[]
-  packaging: MaterialCalcRow[]
-}
-
-export interface MaterialCalcResult {
-  success: boolean
-  // 扁平字段：全作用域合并口径（旧口径，保留不变）
-  filling: MaterialCalcRow[]
-  fabric: MaterialCalcRow[]
-  accessory: MaterialCalcRow[]
-  packaging: MaterialCalcRow[]
-  // 追加：按「产品 × 作用域(角色)」分块（旧后端可能缺失 → 前端回退扁平渲染, A-5）
-  groups?: MaterialCalcScopeGroup[] | null
-  total_categories?: Record<string, number> | null
-  message?: string | null
-}
-
-export interface MaterialOrderInput {
-  product_id: number
-  quantity: number
-}
-
-export interface ProductListResponse {
-  success: boolean
-  products: MaterialCalcProduct[]
-  total: number
-  pages: number
-  current_page: number
-}
-
-export type SearchSuggestionResponse = WithItems<Required<GenSearchSuggestionResponse>, 'suggestions', MaterialCalcProduct>
 
 // BOM 相关接口（从 productApi 迁移，属于采购中心域）
 export const bomApi = {
@@ -209,8 +150,4 @@ export const purchaseApi = {
       quantities.length > 0 ? { ids, supplier_quantities: quantities } : { ids },
       supplierCount > 1 ? '供应商采购订单汇总.zip' : '供应商采购订单汇总.xlsx',
     ),
-  products: (params?: QueryParams) => get<ProductListResponse>('/purchase-center/products', params),
-  searchSuggestions: (q: string) => get<SearchSuggestionResponse>('/purchase-center/products/search-suggestions', { q }),
-  calculate: (orders: MaterialOrderInput[]) =>
-    post<MaterialCalcResult>('/purchase-center/calculate', { orders }),
 }

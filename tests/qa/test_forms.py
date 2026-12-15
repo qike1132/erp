@@ -180,20 +180,6 @@ class TestStockForm:
         assert_list_shape(resp, '出库列表')
 
 
-class TestCaseForm:
-    @pytest.mark.asyncio
-    async def test_case_list(self, client, auth_headers):
-        resp = await client.get("/api/v1/cases/search", headers=auth_headers, params={"keyword": "测试"})
-        assert_list_shape(resp, '皮套搜索')
-
-
-class TestMaterialForm:
-    @pytest.mark.asyncio
-    async def test_material_list(self, client, auth_headers):
-        resp = await client.get("/api/v1/material-registrations/registrations", headers=auth_headers)
-        assert_list_shape(resp, '来料登记列表')
-
-
 class TestBackupForm:
     @pytest.mark.asyncio
     async def test_backup_list(self, client, auth_headers):

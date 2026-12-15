@@ -3,7 +3,7 @@
 
 职责：
 - 提供统一导入模板下载接口
-- 提供订单、备货、出库、皮套出库/入库、产品的批量导入接口
+- 提供订单、备货、出库、产品的批量导入接口
 - 提供综合批量导入接口（支持4个Sheet自动识别）
 """
 from urllib.parse import quote
@@ -12,8 +12,6 @@ from fastapi import APIRouter, Depends, File, Response, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fastapi_app.api.v1.endpoints.import_guard import (
-    TYPE_CASE_STOCKINS,
-    TYPE_CASE_STOCKOUTS,
     TYPE_COMPREHENSIVE,
     TYPE_ORDERS,
     TYPE_PRODUCTS,
@@ -30,8 +28,6 @@ from fastapi_app.schemas.batch import (
     ProductImportPreviewResult,
 )
 from fastapi_app.services.batch_import_service import (
-    import_case_stockins_service,
-    import_case_stockouts_service,
     import_comprehensive_service,
     import_orders_service,
     import_products_service,
@@ -103,58 +99,6 @@ async def batch_import_orders(
         return await run_guarded_import(
             db, file, TYPE_ORDERS, current_user,
             lambda f: import_orders_service(db, f, scoped_factory=scoped_factory),
-        )
-
-
-@router.post('/import-case-stockouts', response_model=BatchImportResult, summary='批量导入皮套出库')
-async def batch_import_case_stockouts(
-    file: UploadFile = File(...),
-    db: AsyncSession = Depends(get_async_db),
-    current_user: User = Depends(require_permission('case_manage')),
-) -> BatchImportResult:
-    """批量导入皮套出库。
-
-    Args:
-        file: 上传的 Excel 文件（.xlsx 格式）。
-        db: 异步数据库会话（读写主库）。
-        current_user: 当前登录用户（仅需通过权限校验）。
-
-    Returns:
-        BatchImportResult: 包含导入结果、消息和条数的响应。
-    """
-    # 提交边界（2026-11-17 上线前审计 V-A）：**在 handler 内显式提交** —— 依赖收尾的
-    # commit 在响应发出之后才跑，失败时客户端已拿到 200（logs 实测 15 次「响应已发送
-    # 但数据未落库」）。指纹登记行与导入行同处这一事务，提交失败即 5xx。
-    async with db_transaction(db):
-        return await run_guarded_import(
-            db, file, TYPE_CASE_STOCKOUTS, current_user,
-            lambda f: import_case_stockouts_service(db, f),
-        )
-
-
-@router.post('/import-case-stockins', response_model=BatchImportResult, summary='批量导入皮套入库')
-async def batch_import_case_stockins(
-    file: UploadFile = File(...),
-    db: AsyncSession = Depends(get_async_db),
-    current_user: User = Depends(require_permission('case_manage')),
-) -> BatchImportResult:
-    """批量导入皮套入库。
-
-    Args:
-        file: 上传的 Excel 文件（.xlsx 格式）。
-        db: 异步数据库会话（读写主库）。
-        current_user: 当前登录用户（仅需通过权限校验）。
-
-    Returns:
-        BatchImportResult: 包含导入结果、消息和条数的响应。
-    """
-    # 提交边界（2026-11-17 上线前审计 V-A）：**在 handler 内显式提交** —— 依赖收尾的
-    # commit 在响应发出之后才跑，失败时客户端已拿到 200（logs 实测 15 次「响应已发送
-    # 但数据未落库」）。指纹登记行与导入行同处这一事务，提交失败即 5xx。
-    async with db_transaction(db):
-        return await run_guarded_import(
-            db, file, TYPE_CASE_STOCKINS, current_user,
-            lambda f: import_case_stockins_service(db, f),
         )
 
 

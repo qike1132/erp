@@ -120,23 +120,6 @@ def test_unified_fmt_datetime_is_beijing():
     assert _fmt_datetime(None) == ''
 
 
-def test_case_movement_serializer_is_beijing():
-    """箱包出入库流水序列化（movement_date/create_time 均 timestamptz）。"""
-    from types import SimpleNamespace
-
-    from fastapi_app.services.case._serializers import _serialize_movement
-
-    m = SimpleNamespace(
-        id=1, case_id=1, case=None, direction='in', movement_no='CM-1',
-        quantity=2, customer='客户A', note=None,
-        movement_date=datetime(2026, 10, 24, 18, 5, tzinfo=UTC),
-        create_time=datetime(2026, 10, 24, 18, 30, 5, tzinfo=UTC),
-    )
-    d = _serialize_movement(m)
-    assert d['movement_date'] == '2026-10-25', 'UTC 18:05 = 北京次日 02:05 → 日期落 10-25'
-    assert d['create_time'] == '2026-10-25 02:30:05'
-
-
 def test_auxiliary_business_month_str_business_tz():
     """L-2（2026-10-25 审计）：辅助台账月份键与单号系统同源（业务时区）。
 

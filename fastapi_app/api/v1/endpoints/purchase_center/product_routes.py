@@ -1,10 +1,9 @@
 """
 采购中心 — 产品/BOM 相关路由
 
-提供产品列表（Redis 缓存）、BOM 查询/保存/复制、物料计算、
-搜索建议及分类列表等 HTTP 端点。
+提供 BOM 查询/保存/复制等 HTTP 端点。
 """
-from typing import Any, Literal
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.exc import DisconnectionError, OperationalError, SQLAlchemyError
@@ -13,24 +12,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi_app.api.v1.endpoints.purchase_center.schemas import (
     BomCopyRequest,
     BomSaveRequest,
-    CalculateMaterialRequest,
 )
 from fastapi_app.core.cache import CacheDomain
 from fastapi_app.core.cache_invalidation import InvalidationStrategy, cache_mgr
 from fastapi_app.core.database import get_async_db as get_db
 from fastapi_app.core.database import get_async_read_db as get_read_db
-from fastapi_app.core.deps import require_any_permission, require_permission
+from fastapi_app.core.deps import require_permission
 from fastapi_app.core.exceptions import db_transaction
 from fastapi_app.core.logger import logger
 from fastapi_app.core.response import success_response
 from fastapi_app.schemas.purchase_center import (
     ActionResponse,
-    CategoriesResponse,
-    MaterialCalculateResponse,
     ProductBomResponse,
     ProductListResponse,
-    ProductStatisticsResponse,
-    SearchSuggestionResponse,
 )
 from fastapi_app.services import purchase_center_service as svc
 from fastapi_app.services.purchase._auto_generate import schedule_bom_saved_side_effects
@@ -38,115 +32,11 @@ from fastapi_app.services.purchase._auto_generate import schedule_bom_saved_side
 router = APIRouter()
 
 
-@router.get('/products', response_model=ProductListResponse)
-async def api_get_products(
-    page: int = Query(1, ge=1, description='页码'),
-    per_page: int = Query(50, ge=1, le=200, description='每页数量'),
-    search: str = Query('', max_length=100, description='搜索关键词'),
-    has_bom: str = Query('all', description='BOM 筛选: all/yes/no'),
-    category: str = Query('', max_length=100, description='分类筛选'),
-    sort_by: str = Query('name', description='排序字段'),
-    sort_order: Literal['asc', 'desc'] = Query('desc', description='排序方向'),
-    simple: bool = Query(False, description='是否精简模式'),
-    db: AsyncSession = Depends(get_read_db),
-    _current_user=Depends(require_any_permission('product_manage', 'material_calculator')),
-) -> dict[str, Any]:
-    """获取产品列表（Redis 缓存，TTL 60s，通过 CacheDomain.PRODUCT 失效）。
-
-    缓存由 purchase_product_service.get_products 上的 @cache_result 装饰器管理，
-    多 worker 实例下共享同一 Redis 缓存，避免进程内字典不一致问题。
-    """
-    result = await svc.get_products(
-        db, page=page, per_page=per_page, search=search, has_bom=has_bom,
-        category=category, sort_by=sort_by, sort_order=sort_order, simple=simple,
-    )
-    return success_response(**{**result})
-
-
-@router.get('/products/batch-bom')
-async def api_get_products_batch_bom(
-    ids: str = Query('', description='产品 ID 列表，逗号分隔'),
-    db: AsyncSession = Depends(get_read_db),
-    _current_user=Depends(require_any_permission('product_manage', 'material_calculator')),
-) -> dict[str, Any]:
-    """批量获取产品 BOM 信息。
-
-    Args:
-        ids: 产品 ID 列表，逗号分隔的字符串。
-        db: 异步数据库会话（只读副本）。
-        _current_user: 当前登录用户（权限校验依赖）。
-
-    Returns:
-        dict[str, Any]: 包含 success 标志和批量 BOM 数据的字典。
-
-    Raises:
-        HTTPException 500: 数据库操作异常。
-    """
-    try:
-        result = await svc.get_products_batch_bom(db, ids)
-        return success_response(**{**result})
-    except (OperationalError, DisconnectionError, SQLAlchemyError) as e:
-        logger.exception('批量获取产品BOM失败')
-        raise HTTPException(status_code=500, detail='操作失败，请稍后重试') from e
-
-
-@router.get('/products/search-suggestions', response_model=SearchSuggestionResponse)
-async def api_get_search_suggestions(
-    q: str = Query('', max_length=100, description='搜索关键词'),
-    db: AsyncSession = Depends(get_read_db),
-    _current_user=Depends(require_any_permission('product_manage', 'material_calculator')),
-) -> dict[str, Any]:
-    """获取产品搜索建议（联想）。
-
-    Args:
-        q: 搜索关键词。
-        db: 异步数据库会话（只读副本）。
-        _current_user: 当前登录用户（权限校验依赖）。
-
-    Returns:
-        dict[str, Any]: 包含 success 标志和 suggestions 列表的字典。
-
-    Raises:
-        HTTPException 500: 数据库操作异常。
-    """
-    try:
-        suggestions = await svc.get_search_suggestions(db, q)
-        return success_response(suggestions=suggestions)
-    except (OperationalError, DisconnectionError, SQLAlchemyError) as e:
-        logger.exception('获取搜索建议失败')
-        raise HTTPException(status_code=500, detail='操作失败，请稍后重试') from e
-
-
-@router.get('/products/statistics', response_model=ProductStatisticsResponse)
-async def api_get_products_statistics(
-    db: AsyncSession = Depends(get_read_db),
-    _current_user=Depends(require_any_permission('product_manage', 'material_calculator')),
-) -> dict[str, Any]:
-    """获取产品统计数据。
-
-    Args:
-        db: 异步数据库会话（只读副本）。
-        _current_user: 当前登录用户（权限校验依赖）。
-
-    Returns:
-        dict[str, Any]: 包含 success 标志和 statistics 数据的字典。
-
-    Raises:
-        HTTPException 500: 数据库操作异常。
-    """
-    try:
-        stats = await svc.get_products_statistics(db)
-        return success_response(statistics=stats)
-    except (OperationalError, DisconnectionError, SQLAlchemyError) as e:
-        logger.exception('获取产品统计失败')
-        raise HTTPException(status_code=500, detail='操作失败，请稍后重试') from e
-
-
 @router.get('/products/search', response_model=ProductListResponse)
 async def api_search_products_for_bom_copy(
     keyword: str = Query(..., min_length=1, description='搜索关键词'),
     db: AsyncSession = Depends(get_read_db),
-    _current_user=Depends(require_any_permission('product_manage', 'material_calculator')),
+    _current_user=Depends(require_permission('product_manage')),
 ) -> dict[str, Any]:
     """搜索产品（用于 BOM 复制场景）。
 
@@ -176,7 +66,7 @@ async def api_search_products_for_bom_copy(
 async def api_get_product_bom(
     product_id: int,
     db: AsyncSession = Depends(get_read_db),
-    _current_user=Depends(require_any_permission('product_manage', 'material_calculator')),
+    _current_user=Depends(require_permission('product_manage')),
 ) -> dict[str, Any]:
     """获取产品 BOM 详情。
 
@@ -208,7 +98,7 @@ async def api_save_product_bom(
     product_id: int,
     data: BomSaveRequest,
     db: AsyncSession = Depends(get_db),
-    _current_user=Depends(require_permission('product_manage')),  # 写路径不放宽：只读的「物料计算器」不得改写 BOM
+    _current_user=Depends(require_permission('product_manage')),
 ) -> dict[str, Any]:
     """保存产品 BOM 数据。
 
@@ -244,7 +134,7 @@ async def api_save_product_bom(
 async def api_get_bom_preview(
     source_product_id: int,
     db: AsyncSession = Depends(get_read_db),
-    _current_user=Depends(require_any_permission('product_manage', 'material_calculator')),
+    _current_user=Depends(require_permission('product_manage')),
 ) -> dict[str, Any]:
     """预览源产品的 BOM（用于复制前确认）。
 
@@ -266,7 +156,7 @@ async def api_copy_bom_to_product(
     target_product_id: int,
     data: BomCopyRequest,
     db: AsyncSession = Depends(get_db),
-    _current_user=Depends(require_permission('product_manage')),  # 写路径不放宽：只读的「物料计算器」不得改写 BOM
+    _current_user=Depends(require_permission('product_manage')),
 ) -> dict[str, Any]:
     """将源产品 BOM 复制到目标产品。
 
@@ -297,51 +187,3 @@ async def api_copy_bom_to_product(
     # 与保存路径同口径：复制同样改变了 unprocessed 行的逐 SKU has_bom（30s Redis 缓存）
     await cache_mgr.invalidate(InvalidationStrategy.PATTERN, 'orders:unprocessed:*')
     return success_response(**{**result})
-
-
-@router.post('/calculate', response_model=MaterialCalculateResponse)
-async def api_calculate_material(
-    data: CalculateMaterialRequest,
-    db: AsyncSession = Depends(get_db),
-    _current_user=Depends(require_any_permission('product_manage', 'material_calculator')),
-) -> dict[str, Any]:
-    """根据订单列表计算物料需求。
-
-    Args:
-        data: 物料计算请求，包含订单物料列表。
-        db: 异步数据库会话。
-        _current_user: 当前登录用户（权限校验依赖）。
-
-    Returns:
-        dict[str, Any]: 包含 success 标志和物料计算结果的字典。
-
-    Raises:
-        HTTPException 500: 物料计算失败。
-    """
-    try:
-        result = await svc.calculate_material(db, [o.model_dump() for o in data.orders])
-        return success_response(**{**result})
-    except ValueError as e:
-        # 业务/配置错误（如陈列样配比 SKU 的角色结构不是 6+1、数量非整数）：
-        # 可读的 400 而不是伪装成「服务故障」的 500——用户需要知道去改 BOM。
-        logger.warning('物料计算参数/配置错误: %s', e)
-        raise HTTPException(status_code=400, detail=str(e)) from e
-    except (OperationalError, DisconnectionError, RuntimeError) as e:
-        logger.exception('物料计算失败')
-        raise HTTPException(status_code=500, detail='物料计算失败，请稍后重试') from e
-
-
-@router.get('/categories', response_model=CategoriesResponse)
-async def api_get_material_categories(
-    _current_user=Depends(require_any_permission('product_manage', 'material_calculator')),
-) -> dict[str, Any]:
-    """获取物料分类列表。
-
-    Args:
-        _current_user: 当前登录用户（权限校验依赖）。
-
-    Returns:
-        dict[str, Any]: 包含 success 标志和 categories 字典的字典。
-    """
-    from fastapi_app.shared_models import MATERIAL_CATEGORIES
-    return success_response(categories=MATERIAL_CATEGORIES)
