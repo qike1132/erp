@@ -105,6 +105,8 @@ export interface SkuDateItem {
   produced_qty?: number;
   /** 出货量（StockOut 口径）—— 状态守卫判据，按钮置灰看这个而非 status */
   shipped_qty?: number;
+  /** 该明细行的备注（编辑弹窗预填 / 保存时原样回传，避免清空溯源备注） */
+  remark?: string;
 }
 
 /** 当日明细里的单个客户分组：客户名 + 当日该客户合计 + 其下全部产品（不截断） */
@@ -129,6 +131,8 @@ export interface PlanDayCustomerGroup {
     customer?: string;
     produced_qty?: number;
     shipped_qty?: number;
+    /** 该明细行的备注（编辑弹窗打开时预填，保存时不改则原样回传） */
+    remark?: string;
   }[];
 }
 

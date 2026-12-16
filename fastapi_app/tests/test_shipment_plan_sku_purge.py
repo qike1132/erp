@@ -177,6 +177,7 @@ async def test_delete_order_item_purges_that_sku_only():
         _head(order_id=1, product_id=5),   # head
         order_res,                          # 锁订单
         _scalar(0),                         # 已抵扣量
+        _scalar(0),                         # 独立出货量（H-03 复审：0 → 放行）
         _scalar(2),                         # 兄弟明细数（非末项）
         _item(pid=5, qty=30),               # 待删明细
         _scalar(0),                         # A-M9：外发流水数（0 → 放行）
@@ -211,6 +212,7 @@ async def test_delete_order_item_rejects_when_outsource_ledger_exists():
         _head(order_id=1, product_id=5),
         order_res,
         _scalar(0),        # 抵扣量
+        _scalar(0),        # 独立出货量（H-03 复审：0 → 放行）
         _scalar(2),        # 非末项
         _item(pid=5, qty=30),
         _scalar(3),        # 外发流水 3 条

@@ -20,6 +20,7 @@ vi.mock('@/api', () => ({
 const ROW = {
   product: '产品A', qty: 100, status: 'partial',
   detail_id: 11, plan_date: '2026-12-08', produced_qty: 100, shipped_qty: 40,
+  remark: '来源订单:PO-001；加急',
 }
 
 function mountEdit(over: Record<string, unknown> = {}) {
@@ -43,6 +44,50 @@ describe('编辑弹窗', () => {
     const w = mountEdit()
     expect((w.find('[data-test=date]').element as HTMLInputElement).value).toBe('2026-12-08')
     expect((w.find('[data-test=qty]').element as HTMLInputElement).value).toBe('100')
+  })
+
+  it('预填当前备注（H-01：不清空既有备注）', () => {
+    const w = mountEdit()
+    expect((w.find('[data-test=remark]').element as HTMLTextAreaElement).value)
+      .toBe('来源订单:PO-001；加急')
+  })
+
+  it('只改数量保存：payload 必须带原备注，不得以空串覆盖', async () => {
+    vi.mocked(planApi.updateDetail).mockResolvedValue({} as never)
+    const w = mountEdit()
+    await w.find('[data-test=qty]').setValue('200')
+    await w.find('[data-test=save]').trigger('click')
+    await flushPromises()
+
+    expect(planApi.updateDetail).toHaveBeenCalledWith(11, expect.objectContaining({
+      quantity: 200,
+      remark: '来源订单:PO-001；加急',
+    }))
+  })
+
+  it('行数据缺 remark 字段且用户未改备注：payload 不带 remark（避免清空存量备注）', async () => {
+    vi.mocked(planApi.updateDetail).mockResolvedValue({} as never)
+    const w = mountEdit({ row: { ...ROW, remark: undefined } })
+    await w.find('[data-test=qty]').setValue('200')
+    await w.find('[data-test=save]').trigger('click')
+    await flushPromises()
+
+    const call = vi.mocked(planApi.updateDetail).mock.calls[0]
+    expect(call).toBeDefined()
+    const payload = call![1] as Record<string, unknown>
+    expect(payload).not.toHaveProperty('remark')
+  })
+
+  it('用户主动修改备注：payload 带新备注', async () => {
+    vi.mocked(planApi.updateDetail).mockResolvedValue({} as never)
+    const w = mountEdit()
+    await w.find('[data-test=remark]').setValue('新备注')
+    await w.find('[data-test=save]').trigger('click')
+    await flushPromises()
+
+    expect(planApi.updateDetail).toHaveBeenCalledWith(11, expect.objectContaining({
+      remark: '新备注',
+    }))
   })
 
   it('日期输入框限制在主单月份内', () => {

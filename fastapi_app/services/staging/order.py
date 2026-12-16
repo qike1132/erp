@@ -44,7 +44,7 @@ def _build_order_entity(
     )
     return StagingOrder(
         session_id=session_id,
-        customer=str(fields.get('customer', '')).strip(),
+        customer=str(fields.get('customer') or '').strip(),
         product_name=product_name,
         product_barcode='',
         product_id=product_id,

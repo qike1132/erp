@@ -310,13 +310,41 @@ async def update_order_item(db: AsyncSession, item_id: int, quantity: int | None
     return {'success': True, 'message': '明细修改成功'}
 
 
+async def _assert_item_not_deducted_or_shipped(
+    db: AsyncSession, order_id: int, product_id: int | None,
+) -> None:
+    """H-03（2026-12-16 复审）：明细删除前拦截已抵扣 / 已独立出货的 SKU。
+
+    整单删除（`_delete_order_directly`）已拒绝含独立出货（stockin_id IS NULL）的
+    订单；非末项明细删除不走整单入口，必须在此同口径拦截，否则会留下挂在订单下
+    但明细已不存在的独立出货流水。
+    """
+    deducted = (await db.execute(
+        select(func.coalesce(func.sum(StockOut.quantity - StockOut.returned_quantity), 0))
+        .where(StockOut.order_id == order_id,
+               StockOut.product_id == product_id,
+               StockOut.stockin_id.isnot(None))
+    )).scalar_one()
+    if int(deducted) > 0:
+        raise ValueError('该产品在本订单已被备货抵扣，无法删除')
+    independent_shipped = (await db.execute(
+        select(func.count()).select_from(StockOut).where(
+            StockOut.order_id == order_id,
+            StockOut.product_id == product_id,
+            StockOut.stockin_id.is_(None),
+        )
+    )).scalar_one()
+    if int(independent_shipped) > 0:
+        raise ValueError('该产品在本订单已有出货记录，无法删除；请先撤销对应出货单后再删除')
+
+
 async def delete_order_item(db: AsyncSession, item_id: int, current_user: User) -> dict:
     """删除单个订单明细（SKU）。
 
     - 非末项：删该 item、重算订单兼容数量与状态；item 级直改。
     - 末项：等价删整张订单 —— 复用 `delete_order`（备份+级联清理），**透传其返回值**
       （订单已删除，成功文案由整单删除路径给出）。
-    - 已被备货抵扣（该订单+该产品存在 stockin_id 非空的出货）时拒删。
+    - 已被备货抵扣或已独立出货（同单同产品存在抵扣行 / stockin_id 为空的出货行）时拒删。
 
     锁序 Product→Order→Item：末项分支会进 delete_order（_load_order_for_delete
     以集合升序预锁整单产品并锁 Order 行）；此处同样以**同一套**
@@ -341,14 +369,7 @@ async def delete_order_item(db: AsyncSession, item_id: int, current_user: User) 
     if not order or order.is_deleted:
         raise ValueError('订单不存在')
 
-    deducted = (await db.execute(
-        select(func.coalesce(func.sum(StockOut.quantity - StockOut.returned_quantity), 0))
-        .where(StockOut.order_id == order.id,
-               StockOut.product_id == head.product_id,
-               StockOut.stockin_id.isnot(None))
-    )).scalar_one()
-    if int(deducted) > 0:
-        raise ValueError('该产品在本订单已被备货抵扣，无法删除')
+    await _assert_item_not_deducted_or_shipped(db, order.id, head.product_id)
 
     siblings = (await db.execute(
         select(func.count()).select_from(OrderItem).where(OrderItem.order_id == order.id)
@@ -816,6 +837,11 @@ async def _delete_order_directly(
     # 本函数不等于锁全链路。
     graph = await _collect_order_deletion_graph(db, order, order_id)
     order_stockouts = graph['stockouts']
+    # H-03（2026-12-15 审计）：已出货订单不可整单删除。独立出货行（stockin_id
+    # 为空）是真实出货，删单会物理删 stock_out 流水且库存回不到真实扣减前。
+    # 只允许删除未出货的订单（抵扣备货行仍走 rollback_order_stock_by_sku 回滚）。
+    if any(stockout.stockin_id is None for stockout in order_stockouts):
+        raise ValueError('该订单已有出货记录，无法删除；请先撤销对应出货单后再删除订单')
     flow_count = _order_deletion_flow_count(graph)
 
 

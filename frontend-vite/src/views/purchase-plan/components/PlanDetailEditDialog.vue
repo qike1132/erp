@@ -123,11 +123,13 @@ const qtyErr = computed(() => {
 });
 
 // 每次打开重置为当前行数据；关闭时清掉上次的错误，避免下次开还挂着旧红字
+// 2026-12-15 审计 H-01：备注必须预填原值——原实现恒置空并在保存时以空串覆写，
+// 把 `来源订单:PO-xxx` 等溯源备注抹掉（删单/改量时按 remark 匹配的计划明细清理失配）。
 watch(() => props.open, (v) => {
   if (v && props.row) {
     date.value = props.row.plan_date ?? `${props.planMonth}-01`;
     qty.value = props.row.qty;
-    remark.value = '';
+    remark.value = props.row.remark ?? '';
     serverErr.value = '';
     saving.value = false;
   }
@@ -147,11 +149,16 @@ async function save() {
   saving.value = true;
   serverErr.value = '';
   try {
-    await planApi.updateDetail(props.row.detail_id, {
+    const payload: { plan_date: string; quantity: number; remark?: string } = {
       plan_date: date.value,
       quantity: Number(qty.value),
-      remark: remark.value,
-    });
+    };
+    // 行数据带 remark（后端已下发）时原样回传预填值；行数据缺该字段且用户没改备注
+    // 时不发 remark 键 —— 别用空串覆盖数据库里的既有备注（旧版响应 / 缓存兼容）。
+    if (props.row.remark !== undefined || remark.value !== '') {
+      payload.remark = remark.value;
+    }
+    await planApi.updateDetail(props.row.detail_id, payload);
     emit('saved');
     emit('update:open', false);
   } catch (e: unknown) {

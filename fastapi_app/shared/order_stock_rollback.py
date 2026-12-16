@@ -54,9 +54,16 @@ async def rollback_order_stock_by_sku(
     逐 product 分组：组内净量 <= 0 跳过；组产品行不存在时告警跳过
     （不阻断删除）。负库存守卫与 version 递增由 apply_stock_delta_locked
     统一承担（修掉了旧实现直改 ``product.current_stock`` 不递增 version 的问题）。
+
+    H-03（2026-12-15 审计）：只有 `stockin_id IS NOT NULL` 的出货行是
+    **备货抵扣**、才该按「抵扣回滚」加回库存；`stockin_id IS NULL` 的独立出货行
+    是真实出货，不能回滚（`delete_order` 入口也会拒绝含独立出货的订单）。
+    原先不区分二者，删已出货订单会把出货量当抵扣回滚加回库存并物理删出货流水。
     """
     net_by_product: dict[int, int] = defaultdict(int)
     for stockout in order_stockouts:
+        if stockout.stockin_id is None:
+            continue
         net_by_product[stockout.product_id] += (
             stockout.quantity - stockout.returned_quantity)
 

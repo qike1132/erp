@@ -40,7 +40,9 @@ def _build_stockout_entity(
     product=None,
 ) -> StagingStockOut:
     stockout_date = parse_date_value(fields.get('stockout_date')) or datetime.now(UTC)  # aware UTC：staging_stock_out.stockout_date 列为 timestamptz
-    customer = str(fields.get('customer', '')).strip()
+    # H-02 复审：customer 是非必填列，全量字段映射后缺列/空单元格得到 None —
+    # `str(fields.get('customer', ''))` 会变成字符串 'None'（假值被当有客户）。
+    customer = str(fields.get('customer') or '').strip()
 
     # 2026-10-17 审计 AUD-04：预检必须真查库存。此前 Excel 导入只要产品匹配就
     # 硬编码「库存充足」，用户在确认弹窗里基于假信号拍板；与 OCR 路径

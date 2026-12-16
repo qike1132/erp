@@ -24,11 +24,11 @@ from fastapi_app.services.purchase_plan_queries import (
 )
 
 
-def _row(detail_id, customer_id, customer_name, product_name, plan_date, quantity, factory='东莞'):
+def _row(detail_id, customer_id, customer_name, product_name, plan_date, quantity, factory='东莞', remark=''):
     return SimpleNamespace(
         detail_id=detail_id, plan_id=1, customer_id=customer_id,
         customer_name=customer_name, product_name=product_name, barcode='6901',
-        plan_date=plan_date, quantity=quantity, factory=factory,
+        plan_date=plan_date, quantity=quantity, factory=factory, remark=remark,
     )
 
 
@@ -116,3 +116,50 @@ class TestExistingAggregatesUnaffected:
 
         assert d15['totalQty'] == 180, '日期行合计必须仍等于 3 条明细之和'
         assert d15['planCount'] == 3, '日期行条目数必须仍等于明细行数'
+
+
+class TestSkuDateIndexCarriesRemark:
+    """H-01（2026-12-15 审计）：编辑弹窗必须能拿到该行原备注。
+
+    索引不带 remark 时，前端只能以空串回写 → `update_detail` 把
+    `来源订单:PO-xxx` 等溯源备注清空，后续删单/改量按 remark 匹配清理计划明细
+    全部失配。故索引条目必须原样下发 remark。
+    """
+
+    def test_entry_carries_remark(self):
+        rows = [_row(71, 1, '客户甲', '产品A', date(2026, 4, 15), 100,
+                     remark='来源订单:PO-001；加急')]
+        entry = _idx(rows)['客户甲|产品A'][71]
+
+        assert entry['remark'] == '来源订单:PO-001；加急'
+
+    def test_remark_defaults_to_empty_when_attribute_missing(self):
+        """旧调用方的行对象没有 remark 属性 → 按空串下发，不能抛 AttributeError。"""
+        legacy = SimpleNamespace(
+            detail_id=72, plan_id=1, customer_id=1, customer_name='客户甲',
+            product_name='产品A', barcode='6901', plan_date=date(2026, 4, 15),
+            quantity=100, factory='东莞',
+        )
+        entry = _idx([legacy])['客户甲|产品A'][72]
+
+        assert entry['remark'] == ''
+
+    def test_monthly_rows_sql_selects_remark(self):
+        """月度聚合 SQL 必须把 d.remark 选出来，否则聚合层永远拿不到原备注。"""
+        import asyncio
+
+        from fastapi_app.services.purchase_plan_queries import _fetch_monthly_plan_rows
+
+        captured: dict[str, str] = {}
+
+        class _Result:
+            def all(self):
+                return []
+
+        class _DB:
+            async def execute(self, stmt, params=None):
+                captured['sql'] = str(stmt)
+                return _Result()
+
+        asyncio.run(_fetch_monthly_plan_rows(_DB(), '2026-04', 0))
+        assert 'd.remark' in captured['sql']

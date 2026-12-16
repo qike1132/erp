@@ -19,6 +19,7 @@ interface DaySkuItem {
   plan_date?: string
   produced_qty?: number
   shipped_qty?: number
+  remark?: string
 }
 
 /** 把「客户|产品 → 条目列表」反转成「日期 → 扁平条目列表」 */
@@ -35,6 +36,7 @@ function buildItemsByDate(
         customer, product, qty: e.qty, status: e.status, factory: e.factory,
         detail_id: e.detail_id, plan_date: e.date,
         produced_qty: e.produced_qty, shipped_qty: e.shipped_qty,
+        remark: e.remark,
       }
       const list = map.get(e.date)
       if (list) list.push(item)
@@ -66,6 +68,7 @@ export function buildGroupsByDate(
         product: it.product, qty: it.qty, status: it.status, factory: it.factory,
         detail_id: it.detail_id, plan_date: it.plan_date, customer: it.customer,
         produced_qty: it.produced_qty, shipped_qty: it.shipped_qty,
+        remark: it.remark,
       })
     }
     const list = [...byCustomer.values()]

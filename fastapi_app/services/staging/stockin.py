@@ -37,7 +37,7 @@ def _build_stockin_entity(
     stockin_date = parse_date_value(fields.get('stockin_date')) or datetime.now(UTC)  # aware UTC：staging_stock_in.stockin_date 列为 timestamptz
     return StagingStockIn(
         session_id=session_id,
-        customer=str(fields.get('customer', '')).strip(),
+        customer=str(fields.get('customer') or '').strip(),
         stockin_date=stockin_date,
         product_name=product_name,
         product_barcode='',

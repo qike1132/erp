@@ -451,7 +451,7 @@ async def _fetch_monthly_plan_rows(db: AsyncSession, plan_month: str, customer_i
     _sql = """
         SELECT d.id AS detail_id, d.plan_id, p.customer_id, p.customer_name,
                d.product_name, d.barcode, d.plan_date, d.quantity,
-               pr.factory AS factory
+               pr.factory AS factory, d.remark AS remark
         FROM purchase_plan_details d
         JOIN purchase_plans p ON d.plan_id = p.id
         LEFT JOIN product pr ON d.product_id = pr.id
@@ -518,7 +518,8 @@ def _accumulate_sku(by_key: dict, *, sku_key: str, barcode, product_name: str,
 
 def _accumulate_sku_date_index(prod_cust_date_map: dict, *, sku_key: str, date_str: str, dt,
                                py_wd: int, customer_name: str, status: str, factory: str, qty: int,
-                               detail_id: int, produced_qty: int, shipped_qty: int) -> None:
+                               detail_id: int, produced_qty: int, shipped_qty: int,
+                               remark: str = '') -> None:
     """把一行明细并入「SKU × 日期」索引。
 
     **逐条追加，不按日期合并**（2026-12-07）：行内编辑/删除要凭 detail_id 定位唯一一条
@@ -529,6 +530,10 @@ def _accumulate_sku_date_index(prod_cust_date_map: dict, *, sku_key: str, date_s
     而 `status` / `produced_qty` 是**生产量**口径（既有「已出清」标签用），
     两者数据源不同（StockOut vs DailyProductionRecord），必须分别下发，
     否则前端会出现「标签说已出清、按钮却可点」的矛盾。
+
+    同时下发 `remark`（2026-12-15 审计 H-01）：编辑弹窗必须预填该行原备注。
+    缺此字段时弹窗只能以空串回写 → `update_detail` 清空 `来源订单:PO-xxx`
+    等溯源备注 → 删单/改量按 remark 匹配清理计划明细全部失配。
     """
     bucket = prod_cust_date_map.setdefault(sku_key, {})
     bucket[detail_id] = {
@@ -539,6 +544,7 @@ def _accumulate_sku_date_index(prod_cust_date_map: dict, *, sku_key: str, date_s
         'factory': factory,
         'produced_qty': produced_qty,
         'shipped_qty': shipped_qty,
+        'remark': remark or '',
     }
 
 
@@ -601,7 +607,8 @@ def _aggregate_monthly_rows(rows, detail_produced_map, inventory_map, detail_shi
         _accumulate_sku_date_index(_prod_cust_date_map, sku_key=sku_key, date_str=date_str, dt=dt,
                                    py_wd=py_wd, customer_name=customer_name, status=status,
                                    factory=factory, qty=qty, detail_id=row.detail_id,
-                                   produced_qty=prod_qty, shipped_qty=shipped_map.get(row.detail_id, 0))
+                                   produced_qty=prod_qty, shipped_qty=shipped_map.get(row.detail_id, 0),
+                                   remark=getattr(row, 'remark', '') or '')
         _accumulate_customer_product(product_summary, inventory_map, customer_id=row.customer_id,
                                      customer_name=customer_name, product_name=product_name,
                                      factory=factory, qty=qty, prod_qty=prod_qty, remain=remain)

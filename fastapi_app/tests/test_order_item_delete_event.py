@@ -52,7 +52,7 @@ async def test_last_item_delete_service_returns_order_id(mock_db, monkeypatch):
     # ③ select(StockOut.product_id).distinct() 出库产品集（空；head.
     # product_id=None 同样过滤）——两者皆空故无 get_product_for_update；
     # ④ select(Order).with_for_update() 订单行；⑤ 备货抵扣 SUM、
-    # ⑥ 兄弟明细 COUNT（=1 → 走末项分支，delete_order 已被替换）。
+    # ⑥ 独立出货 COUNT（H-03 复审）、⑦ 兄弟明细 COUNT（=1 → 走末项分支，delete_order 已被替换）。
     head_result = MagicMock()
     head_result.one_or_none.return_value = head
     order_pid_result = MagicMock()
@@ -65,12 +65,15 @@ async def test_last_item_delete_service_returns_order_id(mock_db, monkeypatch):
     order_result.scalar_one_or_none.return_value = order
     deducted_result = MagicMock()
     deducted_result.scalar_one.return_value = 0
+    independent_shipped_result = MagicMock()
+    independent_shipped_result.scalar_one.return_value = 0
     siblings_result = MagicMock()
     siblings_result.scalar_one.return_value = 1
 
     mock_db.execute = AsyncMock(
         side_effect=[head_result, order_pid_result, stockout_pids_result,
-                     item_pids_result, order_result, deducted_result, siblings_result]
+                     item_pids_result, order_result, deducted_result,
+                     independent_shipped_result, siblings_result]
     )
 
     captured: dict = {}

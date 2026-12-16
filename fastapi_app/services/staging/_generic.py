@@ -136,13 +136,23 @@ async def _generic_import_staging_from_excel(
                         errors.extend(extra_errs)
                         continue
 
-                field_values: dict[str, Any] = {}
+                # H-02（2026-12-15 审计）：必须把 `column_names` 声明的**全部列**
+                # 都映射进 field_values，而不只是 required_fields。各实体 builder
+                # 还要读非必填列（订单：抵扣备货/备注；备货：时间/备注；出货：客户
+                # 名称/时间/备注）——只拷必填列会让它们被静默丢弃（出货导入
+                # customer 恒空，确认时整批报「必须选择客户」）。
+                field_values: dict[str, Any] = {
+                    field_name: row_data.get(header)
+                    for field_name, header in column_names.items()
+                }
                 missing = []
                 for req_field in required_fields:
-                    value = row_data.get(column_names.get(req_field, req_field))
-                    if not value:
+                    if req_field not in field_values:
+                        field_values[req_field] = row_data.get(
+                            column_names.get(req_field, req_field),
+                        )
+                    if not field_values.get(req_field):
                         missing.append(req_field)
-                    field_values[req_field] = value
 
                 if missing:
                     errors.append(f'第{idx}行缺少必填字段（{"/".join(missing)}）')

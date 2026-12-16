@@ -21,12 +21,14 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import delete, select
 
-from fastapi_app.services.order.commands import delete_order
+from fastapi_app.services.order.commands import delete_order, delete_order_item
+from fastapi_app.shared.order_stock_rollback import rollback_order_stock_by_sku
 from fastapi_app.shared_models import (
     InventoryLog,
     Order,
     OrderItem,
     Product,
+    StockIn,
     StockOut,
 )
 
@@ -47,20 +49,33 @@ def _make_products(session):
 
 
 async def _make_multi_sku_order(session, pa, pb, order_no, customer):
-    """一张双 SKU 订单：order.product_id 兼容值取首 SKU；出库行各挂各的产品。"""
+    """一张双 SKU 订单：order.product_id 兼容值取首 SKU；出库行各挂各的产品。
+
+    H-03（2026-12-15 审计）：只有 `stockin_id` 非空的出库行才是「备货抵扣」，
+    删单才按「抵扣回滚」把净量加回库存；独立出货（stockin_id IS NULL）既不计回滚，
+    且整单删除会被拒。本夹具测的是抵扣回滚路径，故必须挂上 StockIn。
+    """
     order = Order(
         order_no=order_no, customer=customer, order_date=datetime.now(UTC),
         product_id=pa.id, quantity=_QUANTITY * 2, status='部分备货',
     )
+    si_a = StockIn(stockin_no=f'{order_no}-SI-A', customer=customer,
+                   product_id=pa.id, quantity=_QUANTITY)
+    si_b = StockIn(stockin_no=f'{order_no}-SI-B', customer=customer,
+                   product_id=pb.id, quantity=_QUANTITY)
     session.add(order)
+    await session.flush()
+    session.add_all([si_a, si_b])
     await session.flush()
     session.add_all([
         OrderItem(order_id=order.id, product_id=pa.id, quantity=_QUANTITY),
         OrderItem(order_id=order.id, product_id=pb.id, quantity=_QUANTITY),
         StockOut(stockout_no=f'{order_no}-A', product_id=pa.id, order_id=order.id,
-                 customer=customer, quantity=_QUANTITY, stockout_date=datetime.now(UTC)),
+                 customer=customer, quantity=_QUANTITY, stockout_date=datetime.now(UTC),
+                 stockin_id=si_a.id),
         StockOut(stockout_no=f'{order_no}-B', product_id=pb.id, order_id=order.id,
-                 customer=customer, quantity=_QUANTITY, stockout_date=datetime.now(UTC)),
+                 customer=customer, quantity=_QUANTITY, stockout_date=datetime.now(UTC),
+                 stockin_id=si_b.id),
     ])
     return order
 
@@ -80,6 +95,8 @@ async def msrb_cleanup(async_db_session):
         delete(OrderItem).where(OrderItem.order_id.in_(order_ids)))
     await async_db_session.execute(
         delete(Order).where(Order.id.in_(order_ids)))
+    await async_db_session.execute(
+        delete(StockIn).where(StockIn.stockin_no.like(f'{_ORDER_PREFIX}%')))
     product_ids = select(Product.id).where(
         Product.barcode.in_([_BARCODE_A, _BARCODE_B]))
     await async_db_session.execute(
@@ -150,3 +167,132 @@ class TestDirectDeleteMultiSkuRollback:
         # 直删汇总：恰一条「订单删除」，值=实际回滚量
         await _assert_single_summary(
             async_db_session, f'{_ORDER_PREFIX}001', _QUANTITY * 2)
+
+
+class TestDeleteOrderWithIndependentShipment:
+    """H-03（2026-12-15 审计）：独立出货（stockin_id IS NULL）不得被当「抵扣回滚」。"""
+
+    async def test_independent_shipment_blocks_order_delete(
+        self, async_db_session, admin_user, test_customer, msrb_cleanup,
+    ):
+        pa, _pb = _make_products(async_db_session)
+        await async_db_session.flush()
+        order_no = f'{_ORDER_PREFIX}002'
+        order = Order(
+            order_no=order_no, customer=test_customer.name, order_date=datetime.now(UTC),
+            product_id=pa.id, quantity=_QUANTITY, status='已出货',
+        )
+        async_db_session.add(order)
+        await async_db_session.flush()
+        async_db_session.add_all([
+            OrderItem(order_id=order.id, product_id=pa.id, quantity=_QUANTITY),
+            StockOut(stockout_no=f'{order_no}-X', product_id=pa.id, order_id=order.id,
+                     customer=test_customer.name, quantity=_QUANTITY,
+                     stockout_date=datetime.now(UTC)),
+        ])
+        await async_db_session.flush()
+
+        with pytest.raises(ValueError, match='出货记录'):
+            await delete_order(async_db_session, order.id, admin_user)
+
+        await async_db_session.refresh(pa)
+        assert pa.current_stock == 100, '被拒的删除不得把独立出货量加回库存'
+        is_deleted = (await async_db_session.execute(
+            select(Order.is_deleted).where(Order.id == order.id))).scalar_one()
+        assert not is_deleted, '被拒的删除不得软删订单'
+        stockouts = (await async_db_session.execute(
+            select(StockOut).where(StockOut.order_id == order.id))).scalars().all()
+        assert len(stockouts) == 1, '被拒的删除不得物理删除出货流水'
+
+    async def test_rollback_ignores_independent_shipment_rows(self):
+        """即使绕过入口守卫，回滚函数也不得把独立出货行计为「抵扣回滚」。"""
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        order = SimpleNamespace(order_no='ORDER-X', product_id=None)
+        independent = SimpleNamespace(
+            product_id=1, quantity=10, returned_quantity=0, stockin_id=None,
+        )
+        db = MagicMock()
+
+        total = await rollback_order_stock_by_sku(db, order, [independent])
+
+        assert total == 0
+        db.add.assert_not_called()
+
+    async def test_non_last_item_with_independent_shipment_is_rejected(
+        self, async_db_session, admin_user, test_customer, msrb_cleanup,
+    ):
+        """H-03 复审：非末项删明细也必须拦已独立出货的 SKU（未走整单删除入口）。"""
+        pa, pb = _make_products(async_db_session)
+        await async_db_session.flush()
+        order_no = f'{_ORDER_PREFIX}003'
+        order = Order(
+            order_no=order_no, customer=test_customer.name, order_date=datetime.now(UTC),
+            product_id=pa.id, quantity=_QUANTITY * 2, status='部分出货',
+        )
+        async_db_session.add(order)
+        await async_db_session.flush()
+        item_a = OrderItem(order_id=order.id, product_id=pa.id, quantity=_QUANTITY)
+        item_b = OrderItem(order_id=order.id, product_id=pb.id, quantity=_QUANTITY)
+        async_db_session.add_all([
+            item_a,
+            item_b,
+            StockOut(stockout_no=f'{order_no}-X', product_id=pa.id, order_id=order.id,
+                     customer=test_customer.name, quantity=4,
+                     stockout_date=datetime.now(UTC)),
+        ])
+        await async_db_session.flush()
+
+        with pytest.raises(ValueError, match='出货记录'):
+            await delete_order_item(async_db_session, item_a.id, admin_user)
+
+        items = (await async_db_session.execute(
+            select(OrderItem).where(OrderItem.order_id == order.id))).scalars().all()
+        assert len(items) == 2, '被拒的明细删除不得删掉 OrderItem'
+        stockouts = (await async_db_session.execute(
+            select(StockOut).where(StockOut.order_id == order.id))).scalars().all()
+        assert len(stockouts) == 1, '被拒的明细删除不得动物流/出货流水'
+        await async_db_session.refresh(pa)
+        assert pa.current_stock == 100, '被拒的明细删除不得动库存'
+
+    async def test_mixed_deduction_and_shipment_rolls_back_only_deduction(
+        self, async_db_session, test_customer, msrb_cleanup,
+    ):
+        """回滚函数收到混合行：只按抵扣行（stockin_id 非空）加回库存与写流水。"""
+        pa, pb = _make_products(async_db_session)
+        await async_db_session.flush()
+        order_no = f'{_ORDER_PREFIX}004'
+        order = Order(
+            order_no=order_no, customer=test_customer.name, order_date=datetime.now(UTC),
+            product_id=pa.id, quantity=_QUANTITY * 2, status='部分备货',
+        )
+        si_a = StockIn(stockin_no=f'{order_no}-SI-A', customer=test_customer.name,
+                       product_id=pa.id, quantity=_QUANTITY)
+        async_db_session.add(order)
+        await async_db_session.flush()
+        async_db_session.add(si_a)
+        await async_db_session.flush()
+        async_db_session.add_all([
+            StockOut(stockout_no=f'{order_no}-A', product_id=pa.id, order_id=order.id,
+                     customer=test_customer.name, quantity=_QUANTITY,
+                     stockout_date=datetime.now(UTC), stockin_id=si_a.id),
+            StockOut(stockout_no=f'{order_no}-B', product_id=pb.id, order_id=order.id,
+                     customer=test_customer.name, quantity=6,
+                     stockout_date=datetime.now(UTC)),
+        ])
+        await async_db_session.flush()
+        stockouts = (await async_db_session.execute(
+            select(StockOut).where(StockOut.order_id == order.id))).scalars().all()
+
+        total = await rollback_order_stock_by_sku(async_db_session, order, list(stockouts))
+        await async_db_session.flush()
+
+        assert total == _QUANTITY
+        await async_db_session.refresh(pa)
+        await async_db_session.refresh(pb)
+        assert pa.current_stock == 100 + _QUANTITY, '抵扣行应回滚 +10'
+        assert pb.current_stock == 100, '独立出货行不得被加回库存'
+        pb_logs = (await async_db_session.execute(
+            select(InventoryLog).where(InventoryLog.product_id == pb.id))).scalars().all()
+        assert pb_logs == [], '独立出货行不得写抵扣回滚流水'

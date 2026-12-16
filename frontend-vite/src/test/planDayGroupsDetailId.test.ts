@@ -54,6 +54,13 @@ describe('buildGroupsByDate 透传 detail_id', () => {
     expect(p?.produced_qty).toBe(100)
   })
 
+  it('透传 remark（H-01：编辑弹窗预填原备注）', () => {
+    const idx = { '客户甲|产品A': [item({ detail_id: 32, remark: '来源订单:PO-001；加急' })] }
+    const p = buildGroupsByDate(idx).get('2026-12-08')?.[0]?.products[0]
+
+    expect(p?.remark).toBe('来源订单:PO-001；加急')
+  })
+
   it('qty 口径保持为该明细行自己的数量（不再累加）', () => {
     // 原实现按日期累加 qty；逐条后每行应保留自身数量，否则编辑弹窗预填会错
     const idx = { '客户甲|产品A': [item({ detail_id: 41, qty: 100 }), item({ detail_id: 42, qty: 50 })] }
